@@ -241,6 +241,9 @@ struct Flat {
     own_lots: Ix<Lot>,
     own_flows: Ix<Vec<(Day, Amount)>>,
     own_rgains: Ix<Amount>,
+    /// Every row's own lots, when `change:` or `balance:` terms have left
+    /// some lines' out of the indexes above (allOwnLotIx).
+    all_own_lots: Option<Ix<Lot>>,
     /// The first error from price lookups, raised after the report.
     error: RefCell<Option<String>>,
     portfolio_value: Option<Vec<Amount>>,
@@ -263,15 +266,18 @@ fn under_ix<V: Clone>(m: &BTreeMap<(AccountName, Sym), V>) -> Ix<V> {
     ix
 }
 
-/// Index values under their owning row account: the deepest of these at
-/// or above their lot subaccount (ownIx).
+/// The row account owning a lot subaccount: the deepest of these at or
+/// above it (ownerOf).
+fn owner_of<'a>(rows: &BTreeSet<AccountName>, sub: &'a str) -> Option<&'a str> {
+    let mut names = std::iter::once(sub).chain(parent_account_names(sub));
+    names.find(|a| rows.contains(*a))
+}
+
+/// Index values under their owning row account (ownIx).
 fn own_ix<V: Clone>(m: &BTreeMap<(AccountName, Sym), V>, rows: &BTreeSet<AccountName>) -> Ix<V> {
     let mut ix: Ix<V> = BTreeMap::new();
     for ((sub, c), v) in m {
-        let owner = std::iter::once(&**sub)
-            .chain(parent_account_names(sub))
-            .find(|a| rows.contains(*a));
-        if let Some(owner) = owner {
+        if let Some(owner) = owner_of(rows, sub) {
             ix.entry(AccountName::from(owner))
                 .or_default()
                 .push((*c, v.clone()));
@@ -538,6 +544,96 @@ impl Flat {
         }
     }
 
+    /// The commodities with realised gains in a row account's own scope
+    /// but no units held there, such as one sold off
+    /// (rgainOnlyCommodities).
+    fn rgain_only_commodities(&self, acct: &str) -> BTreeSet<Sym> {
+        let held = (self.all_own_lots.as_ref().unwrap_or(&self.own_lots)).get(acct);
+        let held = |c: &Sym| held.is_some_and(|lots| lots.iter().any(|(c2, _)| c2 == c));
+        (self.own_rgains.get(acct).into_iter().flatten())
+            .filter(|(c, g)| !g.looks_zero() && !held(c))
+            .map(|(c, _)| *c)
+            .collect()
+    }
+
+    /// Whether a row account's line for this commodity matches the
+    /// query's `change:` and `balance:` terms (lineMatches). A line has two
+    /// balances, its units and their market value (none if a lot has no
+    /// price), and two changes: its change in units during the report
+    /// period, and that valued at the valuation date. A term with no
+    /// commodity symbol tests the units; one with a symbol, whichever of
+    /// the two amounts is in that commodity, so that `balance:'>$1000'`
+    /// tests the value and an unpriced line does not match. With
+    /// -B/--cost the cost is tested instead of the value, as Total cost
+    /// shows it.
+    fn line_matches(
+        &self,
+        row_query: &Query,
+        at_cost: bool,
+        changes: &Ix<Lot>,
+        acct: &str,
+        c: &Sym,
+    ) -> bool {
+        // like row_cost_valuer, which is of the lots left
+        let fallback = OnceCell::new();
+        let units_and_value = |ix: &Ix<Lot>| {
+            let lots = in_commodity(ix, acct, Some(c));
+            let units = sum_amounts(lots.iter().map(|(a, _)| a.clone()).collect());
+            let value = if at_cost {
+                self.lot_costs(&lots, |a| {
+                    let fallback =
+                        fallback.get_or_init(|| Self::value_commodity(&self.value_under(acct)));
+                    self.cost_valued(fallback.as_ref(), a)
+                })
+            } else {
+                self.lots_valuation(&lots)
+                    .map(|(_, v)| v)
+                    .unwrap_or_default()
+            };
+            (
+                MixedAmount::from_amounts(units),
+                MixedAmount::from_amounts(value),
+            )
+        };
+        let balance = OnceCell::new();
+        let change = OnceCell::new();
+        let test = |ord,
+                    n: &Decimal,
+                    symbol: &Option<String>,
+                    (units, value): &(MixedAmount, MixedAmount)| {
+            let amt = Query::Amt(ord, n.clone(), symbol.clone());
+            match symbol {
+                None => amt.matches_mixed_amount(units),
+                Some(_) => amt.matches_mixed_amount(&(units + value.clone())),
+            }
+        };
+        fn go(q: &Query, term: &dyn Fn(&Query) -> bool) -> bool {
+            match q {
+                Query::And(qs) => qs.iter().all(|q| go(q, term)),
+                Query::Not(q) => !go(q, term),
+                q => term(q),
+            }
+        }
+        go(row_query, &|q| match q {
+            Query::Change(ord, n, symbol) => test(
+                *ord,
+                n,
+                symbol,
+                change.get_or_init(|| units_and_value(changes)),
+            ),
+            Query::Balance(ord, n, symbol) => {
+                let all = self.all_own_lots.as_ref().unwrap_or(&self.own_lots);
+                test(
+                    *ord,
+                    n,
+                    symbol,
+                    balance.get_or_init(|| units_and_value(all)),
+                )
+            }
+            _ => true,
+        })
+    }
+
     /// A row's holdings, one per commodity its lots hold, then with -E one
     /// with zero units per commodity with only realised gains left
     /// (rowHoldings).
@@ -547,23 +643,13 @@ impl Flat {
             .into_iter()
             .filter(|a| !a.looks_zero())
             .collect();
-        let mut amts = held.clone();
+        let mut amts = held;
         if empty {
-            let rgain_comms: BTreeSet<&Sym> = self
-                .own_rgains
-                .get(acct)
-                .into_iter()
-                .flatten()
-                .filter(|(_, g)| !g.looks_zero())
-                .map(|(c, _)| c)
-                .collect();
-            for c in rgain_comms {
-                if !held.iter().any(|a| &a.commodity == c) {
-                    amts.push(Amount {
-                        commodity: *c,
-                        ..Amount::null()
-                    });
-                }
+            for c in self.rgain_only_commodities(acct) {
+                amts.push(Amount {
+                    commodity: c,
+                    ..Amount::null()
+                });
             }
         }
         amts.into_iter()
@@ -646,7 +732,11 @@ impl Flat {
 /// The flat holdings report, and its data (flatHoldingsReport): the lots
 /// at the report end date, aggregated by the rows of a historical balance
 /// report (of lot subaccounts with `show_lots`, of the accounts above
-/// them otherwise), one line per row and commodity.
+/// them otherwise), one line per row and commodity. The query's `change:`
+/// and `balance:` terms test each line (see [`Flat::line_matches`]); the
+/// lots, realised gains and cash flows of the other lines are left out, so
+/// that the totals and tree mode's headings are of the lines shown, while
+/// Weight stays relative to all the holdings.
 fn flat_report(
     show_lots: bool,
     rounding: Rounding,
@@ -667,6 +757,11 @@ fn flat_report(
     let mut lotmap: BTreeMap<(AccountName, Sym), Amount> = BTreeMap::new();
     let mut flows: BTreeMap<(AccountName, Sym), Vec<(Day, Amount)>> = BTreeMap::new();
     let mut rgains: BTreeMap<(AccountName, Sym), Amount> = BTreeMap::new();
+    // each lot subaccount's change in units during the report period (all
+    // its units, if the report has no start date), for change: terms
+    let row_query = &spec.row_query;
+    let start = q.start_date(false);
+    let mut lot_changes: BTreeMap<(AccountName, Sym), Amount> = BTreeMap::new();
     for r in j.postings() {
         if crate::lots::lot_subaccount_name(&r.p.account).is_none() || !endq.matches_posting(r) {
             continue;
@@ -675,6 +770,14 @@ fn flat_report(
         for a in r.p.amount.amounts_raw() {
             let k = (r.p.account.clone(), a.commodity);
             let units = a.clone().strip_cost();
+            if !row_query.is_null() && start.is_none_or(|s| r.date() >= s) {
+                match lot_changes.get_mut(&k) {
+                    Some(old) => *old = &units + old,
+                    None => {
+                        lot_changes.insert(k.clone(), units.clone());
+                    }
+                }
+            }
             match lotmap.get_mut(&k) {
                 Some(old) => *old = &units + old,
                 None => {
@@ -722,10 +825,9 @@ fn flat_report(
         .map(|(k, (units, cost))| (k, avg_cost(&units, &cost).styled(&styles)))
         .collect();
     let parse = |s: &str| crate::read::amount::parse_amount(s).ok();
-    let lot_bases: BTreeMap<(AccountName, Sym), Lot> = lotmap
-        .iter()
-        .filter(|(_, a)| !a.looks_zero())
-        .map(|((sub, c), a)| {
+    let bases = |units: &BTreeMap<(AccountName, Sym), Amount>| {
+        let lots = units.iter().filter(|(_, a)| !a.looks_zero());
+        lots.map(|((sub, c), a)| {
             let cb = lot_subaccount_name(sub)
                 .and_then(|name| parse_lot_name(parse, name).ok())
                 .map(|cb| {
@@ -739,7 +841,10 @@ fn flat_report(
                 });
             ((sub.clone(), *c), (a.clone(), cb))
         })
-        .collect();
+        .collect::<BTreeMap<(AccountName, Sym), Lot>>()
+    };
+    let mut lot_bases = bases(&lotmap);
+    let lot_changes = bases(&lot_changes);
     let (valuation_date, target) = match &ropts.value {
         None => (report_date, None),
         Some(ValuationType::AtEnd(mc) | ValuationType::AtThen(mc)) => (report_date, *mc),
@@ -760,6 +865,7 @@ fn flat_report(
         own_lots: BTreeMap::new(),
         own_flows: BTreeMap::new(),
         own_rgains: BTreeMap::new(),
+        all_own_lots: None,
         flows,
         rgains,
         error: RefCell::new(None),
@@ -767,8 +873,10 @@ fn flat_report(
         whole_value: Vec::new(),
     };
     // the rows of a historical, single-period balance report without
-    // valuation, on the journal with lot detail with --lots
+    // valuation, on the journal with lot detail with --lots; the change:
+    // and balance: terms are tested here, not by it
     let mut bspec = spec.clone();
+    bspec.row_query = Query::Any;
     bspec.opts.balance_accum = BalanceAccumulation::Historical;
     bspec.opts.interval = Interval::NoInterval;
     bspec.opts.conversion_op = Some(ConversionOp::NoConversionOp);
@@ -802,10 +910,38 @@ fn flat_report(
     flat.own_rgains = own_ix(&flat.rgains, &cands);
     let owned: Vec<&Lot> = flat.own_lots.values().flatten().map(|(_, l)| l).collect();
     flat.whole_value = flat.priced_value(&owned);
+    if !row_query.is_null() {
+        // the lines, each a row account (owning lot subaccounts, as
+        // decided from all the lots) and a commodity, that match
+        let at_cost = ropts.conversion_op == Some(ConversionOp::ToCost);
+        let changes = own_ix(&lot_changes, &cands);
+        let lines: BTreeSet<(&str, Sym)> = (lotmap.keys())
+            .filter_map(|(sub, c)| owner_of(&cands, sub).map(|o| (o, *c)))
+            .collect();
+        let matching: BTreeSet<(&str, Sym)> = (lines.into_iter())
+            .filter(|(o, c)| flat.line_matches(row_query, at_cost, &changes, o, c))
+            .collect();
+        let keep = |(sub, c): &(AccountName, Sym)| {
+            owner_of(&cands, sub).is_some_and(|o| matching.contains(&(o, *c)))
+        };
+        lot_bases.retain(|k, _| keep(k));
+        flat.flows.retain(|k, _| keep(k));
+        flat.rgains.retain(|k, _| keep(k));
+        flat.under_lots = under_ix(&lot_bases);
+        flat.under_flows = under_ix(&flat.flows);
+        flat.under_rgains = under_ix(&flat.rgains);
+        flat.all_own_lots = Some(std::mem::replace(
+            &mut flat.own_lots,
+            own_ix(&lot_bases, &cands),
+        ));
+        flat.own_flows = own_ix(&flat.flows, &cands);
+        flat.own_rgains = own_ix(&flat.rgains, &cands);
+    }
     let rows: Vec<crate::reports::periodic::DisplayName> = candidates
         .into_iter()
         .filter(|n| {
-            !flat.lots_of(&n.full).is_empty() || (empty && has_rgains(&flat.own_rgains, &n.full))
+            !flat.lots_of(&n.full).is_empty()
+                || (empty && !flat.rgain_only_commodities(&n.full).is_empty())
         })
         .collect();
     let row_set: BTreeSet<&str> = rows.iter().map(|n| &*n.full).collect();
