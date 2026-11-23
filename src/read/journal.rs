@@ -17,8 +17,8 @@ use super::amount::{
 use super::common::{
     Interned, account_aliasp, accountnamep, codep, datep, double_quoted_textp,
     empty_or_comment_linep, following_commentp, is_line_comment_start, multiline_commentp,
-    noncomment_textp, peek_after_spaces, posting_commentp, rest_of_line, secondary_datep, statusp,
-    timeofdayp, transaction_commentp,
+    noncomment_textp, parent_account_namep, peek_after_spaces, posting_commentp, rest_of_line,
+    secondary_datep, single_spaced_text1p, statusp, timeofdayp, transaction_commentp,
 };
 use crate::account::{
     AccountAlias, AccountType, Realness, account_name_apply_aliases, account_name_posting_type,
@@ -1233,17 +1233,13 @@ impl<'a> JournalParser<'a, '_> {
         Ok(())
     }
 
-    /// `apply account NAME` (applyaccountdirectivep). One `:` ending the
-    /// name is dropped, as in Ledger (parentaccountnamep).
+    /// `apply account NAME` (applyaccountdirectivep).
     fn apply_account_directivep(&mut self) -> R<()> {
         self.c.eat_str("apply");
         self.c.skip_spaces();
         self.c.eat_str("account");
         self.spaces1(&[])?;
-        let mut parent = accountnamep(&mut self.c, true)?;
-        if parent.ends_with(':') {
-            parent.pop();
-        }
+        let parent = parent_account_namep(&mut self.c)?;
         if !self.c.eat('\n') {
             return Err(self.c.unexpected(&[Item::label("newline")]).into());
         }
@@ -1387,7 +1383,7 @@ impl<'a> JournalParser<'a, '_> {
             None => self.iopts.today,
         };
         let expr_start = self.c.pos;
-        accountnamep(&mut self.c, false).map_err(|_| self.c.unexpected(&[]))?;
+        single_spaced_text1p(&mut self.c, false).map_err(|_| self.c.unexpected(&[]))?;
         let expr_end = self.c.pos;
         let excerpt = &self.c.src[expr_start..expr_end];
         let mut p = Parser::new(excerpt);
@@ -1493,10 +1489,13 @@ impl<'a> JournalParser<'a, '_> {
         }
         let status = statusp(&mut self.c);
         self.c.skip_spaces();
-        let Ok(written) = accountnamep(&mut self.c, true) else {
+        // not a posting line unless an account name begins here; once one
+        // does, its errors (an empty part, say) are reported
+        if !self.c.peek().is_some_and(|ch| !is_space(ch)) {
             self.c = start;
             return Ok(None);
-        };
+        }
+        let written = accountnamep(&mut self.c, true)?;
         // with no aliases or parent account, a real posting's account is
         // the name as written
         let unchanged = self.st.aliases.is_empty()

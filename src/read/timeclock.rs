@@ -275,12 +275,10 @@ fn entryp(c: &mut Cursor, st: &ParseState, pos: SourcePos, code: Code) -> R<(Ent
         }
         Code::Out => {
             let save = *c;
-            let a = if c.skip_spaces() {
-                match modified_account_namep(c, st, false) {
-                    Ok(a) => Some(a),
-                    Err(Failure::Here(_)) => None,
-                    Err(e) => return Err(e),
-                }
+            // once an account name begins, its errors (an empty part, say)
+            // are reported
+            let a = if c.skip_spaces() && c.peek().is_some_and(|ch| !is_space(ch) && ch != ';') {
+                Some(modified_account_namep(c, st, false)?)
             } else {
                 None
             };

@@ -10,7 +10,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use crate::account::AccountAlias;
+use crate::account::{AccountAlias, account_name_has_empty_part};
 use crate::dates::{Day, is_date_sep_char};
 use crate::model::{SourcePos, Status, Tag};
 use crate::parse::{Cursor, Item, PResult, ParseError, is_non_newline_space, megaparsec_column};
@@ -231,12 +231,49 @@ pub fn noncomment_textp<'a>(c: &mut Cursor<'a>) -> &'a str {
     c.take_while(|ch| ch != ';' && ch != '\n')
 }
 
-/// An account name, without its brackets if any: one or more parts
-/// separated by single spaces (a single tab or other space reads as a
-/// space), ending at two spaces, a newline or the end of the input; and, if
-/// `allow_semicolon` is false, at a semicolon (accountnamep,
-/// accountnamenosemicolonp). Fails without consuming input if there is none.
+/// An account name as written, with its brackets if any (accountnamep,
+/// accountnamenosemicolonp): text as [`single_spaced_text1p`] reads it, no
+/// part of which may be empty, as a leading, trailing or repeated `:`
+/// would make it. Fails without consuming input if there is none.
 pub fn accountnamep(c: &mut Cursor, allow_semicolon: bool) -> PResult<String> {
+    non_empty_partsp(c, allow_semicolon, false)
+}
+
+/// The parent account name of an apply account directive: an account name
+/// which one `:` may end, and is dropped from, as in Ledger
+/// (parentaccountnamep).
+pub fn parent_account_namep(c: &mut Cursor) -> PResult<String> {
+    non_empty_partsp(c, true, true)
+}
+
+/// An account name, without one `:` ending it if `drop_colon`; an error
+/// marking the name if it then has an empty part (nonemptypartsp).
+fn non_empty_partsp(c: &mut Cursor, allow_semicolon: bool, drop_colon: bool) -> PResult<String> {
+    let start = c.pos;
+    let mut name = single_spaced_text1p(c, allow_semicolon)?;
+    let dropped = drop_colon && name.ends_with(':');
+    if account_name_has_empty_part(&name[..name.len() - usize::from(dropped)]) {
+        return Err(ParseError::at_region(
+            c.src,
+            start,
+            c.pos,
+            &format!(
+                "account name \"{name}\" has an empty part.\nAccount names can't begin or end with :, or contain ::."
+            ),
+        ));
+    }
+    if dropped {
+        name.pop();
+    }
+    Ok(name)
+}
+
+/// One or more words separated by single spaces (a single tab or other
+/// space reads as a space), ending at two spaces, a newline or the end of
+/// the input; and, if `allow_semicolon` is false, at a semicolon
+/// (singlespacedtext1p, singlespacednoncommenttext1p). Fails without
+/// consuming input if there is none.
+pub fn single_spaced_text1p(c: &mut Cursor, allow_semicolon: bool) -> PResult<String> {
     let ok = |ch: char| !is_space(ch) && (allow_semicolon || ch != ';');
     let first = c.take_while(ok);
     if first.is_empty() {

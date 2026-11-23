@@ -1226,7 +1226,17 @@ impl Converter<'_> {
                     }
                 });
                 if let Err(e) = checked {
-                    return Err(crate::console::usage_error(&e.pretty("", a)));
+                    let hint = if crate::account::account_name_has_empty_part(a) {
+                        ", or add an if rule for empty fields"
+                    } else {
+                        ""
+                    };
+                    return Err(format!(
+                        "{errpfx}could not use \"{a}\" as the account name for posting {n}\n{}\n{}\nthe parse error is:      {}\nyou may need to change your account{n} rules{hint}\n",
+                        rules.show_record_fields(record),
+                        rules.show_rules(record),
+                        e.pretty("", a)
+                    ));
                 }
             }
             let amount = self.amount(&errpfx, record, &currency, p1_virtual, n)?;

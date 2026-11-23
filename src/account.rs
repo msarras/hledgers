@@ -473,6 +473,14 @@ pub fn account_name_posting_type(a: &str) -> Realness {
     }
 }
 
+/// Whether an account name has an empty part, from a leading, trailing or
+/// repeated `:`, any virtual posting brackets aside. Account names as
+/// written must not have one (accountNameHasEmptyPart).
+pub fn account_name_has_empty_part(a: &str) -> bool {
+    let a = account_name_without_posting_type(a);
+    a.is_empty() || a.starts_with(':') || a.ends_with(':') || a.contains("::")
+}
+
 /// The name without the brackets or parentheses marking a virtual posting
 /// (accountNameWithoutPostingType).
 pub fn account_name_without_posting_type(a: &str) -> &str {
@@ -775,6 +783,20 @@ pub(crate) mod tests {
         assert_eq!(account_name_drop(1, "<unbudgeted>"), "<unbudgeted>");
         assert_eq!(account_name_drop(1, "<unbudgeted>:a:b"), "<unbudgeted>:b");
         assert_eq!(account_name_drop(2, "<unbudgeted>:a"), "<unbudgeted>:...");
+    }
+
+    // tests_AccountName "accountNameHasEmptyPart".
+    #[test]
+    fn empty_parts() {
+        let names = [
+            "a", "a:b", "(a:b)", "[a]:b", "a::b", ":a", "a:", "(a:)", "[:a]", ":",
+        ];
+        assert_eq!(
+            names.map(account_name_has_empty_part),
+            [
+                false, false, false, false, true, true, true, true, true, true
+            ]
+        );
     }
 
     // tests_AccountName "expandAccountNames".

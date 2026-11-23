@@ -68,7 +68,7 @@ commodities.test
 commodity-aliases.test
 compound-charts.test
 csv-encoding.test
-csv.test:1-81,83-115,117-120
+csv.test:1-81,83-115,117-121
 descriptions.test
 errors/accounts.test
 errors/ambiguousalias.test
@@ -162,7 +162,7 @@ journal/lots-transfer.test
 journal/lots.test
 journal/numbers.test
 journal/parens-in-account-name.test
-journal/parse-errors.test:1-13
+journal/parse-errors.test
 journal/parse-sample-journal.test
 journal/posting-dates.test
 journal/precision.test

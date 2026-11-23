@@ -78,6 +78,8 @@ $ ./csvtest.sh
 
 # ** 3. A record is a partner once, for the first initiator in the file; a record with
 # a pair rule of its own is never a partner, so two Sources do not pair each other.
+# (The one left unpaired needs an account of its own: assets:%acct_2 would be
+# assets:, a name with an empty part, which is an error.)
 <
 2026-09-30,09:24:50,A,Source,-100.00
 2026-09-30,09:24:50,B,Source,-100.00
@@ -90,6 +92,9 @@ if %side Source
   pair %date %time
   account2 assets:%acct_2
   amount2 %amount_2
+if %side Source
+& !%acct_2 .
+  account2 assets:unpaired
 
 $ ./csvtest.sh
 2026-09-30
@@ -98,7 +103,7 @@ $ ./csvtest.sh
 
 2026-09-30
     assets:B                                    -100.00
-    assets:                                      100.00
+    assets:unpaired                              100.00
 
 >=0
 
