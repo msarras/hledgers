@@ -308,6 +308,7 @@ $ ./csvtest.sh
 >2 /hledger: Error: .*input:1:
 1 \| 2024-01-01,x,1
 
+While converting this record with rules file input\.rules:
 split's part number should be between 1 and 2
 record: 2024-01-01,x,1
   %1 date         2024-01-01

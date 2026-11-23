@@ -237,16 +237,25 @@ pub fn price_directive_error_excerpt(pd: &PriceDirective) -> Excerpt {
 
 /// The start of an error message about a CSV record: its file and lines
 /// (the end line being the start of the line after it), the first line
-/// number and the record's fields joined by commas, and a blank line
-/// (csvRecordErrPrefix).
-pub fn csv_record_error_prefix(file: &str, l1: usize, lend: usize, record_text: &str) -> String {
+/// number and the record's fields joined by commas, a blank line, and a line
+/// naming the rules file converting it (csvRecordErrPrefix).
+pub fn csv_record_error_prefix(
+    rules_file: &str,
+    file: &str,
+    l1: usize,
+    lend: usize,
+    record_text: &str,
+) -> String {
     let l2 = lend.saturating_sub(1);
     let last = if l2 > l1 {
         format!("-{l2}")
     } else {
         String::new()
     };
-    format!("{file}:{l1}{last}:\n{l1} | {record_text}\n\n")
+    format!(
+        "{file}:{l1}{last}:\n{l1} | {record_text}\n\n\
+         While converting this record with rules file {rules_file}:\n"
+    )
 }
 
 /// An error message with the transaction's position and text after it

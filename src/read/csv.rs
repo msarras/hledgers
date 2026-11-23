@@ -744,17 +744,19 @@ pub fn journal_apply_aliases(
 }
 
 /// What finalising needs to show the record an entry came from: the data's
-/// name in positions, the rules, and the record groups with their lines (the
-/// error context adder of readJournalFromCsv).
+/// name in positions, the rules and their file, and the record groups with
+/// their lines (the error context adder of readJournalFromCsv).
 pub struct CsvContext {
     name: String,
+    rules_file: String,
     rules: CsvRules,
     groups: Vec<LocatedGroup>,
 }
 
 impl CsvContext {
-    /// The message, with the record group that it says the problem is in
-    /// shown after it, if it mentions a line of the data (adderrorcontext).
+    /// The message, with the rules file and the record group that it says the
+    /// problem is in shown after it, if it mentions a line of the data
+    /// (adderrorcontext).
     pub fn add_record(&self, msg: String) -> String {
         let needle = format!("{}:", self.name);
         let Some(i) = msg.find(&needle) else {
@@ -773,7 +775,8 @@ impl CsvContext {
             .find(|((l1, l2), _)| *l1 <= n && n <= *l2)
         {
             Some((_, g)) => format!(
-                "{msg}\nthis entry was converted from:\n{}",
+                "{msg}\nthis entry was converted with rules file {}, from:\n{}",
+                self.rules_file,
                 self.rules.show_record_fields(g)
             ),
             None => msg,
@@ -832,7 +835,7 @@ pub fn read_journal_from_csv(
         .and_then(|rs| apply_merge_rules(rules, rs))
         .and_then(|gs| apply_pair_rules(rules, gs))
         .map_err(|e| format!("{rules_file}: {e}"))?;
-    validate_csv(name, &groups)?;
+    validate_csv(rules_file, name, &groups)?;
     // characters journal format can't represent are replaced, with a warning
     let warn = |msg: &str| crate::console::warn(&iopts.prog_args, msg);
     for (field, bad, replacement) in [("description", ';', ".,"), ("code", ')', "]")] {
@@ -898,6 +901,7 @@ pub fn read_journal_from_csv(
         .collect();
     let conv = Converter {
         rules,
+        rules_file,
         zoned,
         tz_in,
         tz_out,
@@ -915,6 +919,7 @@ pub fn read_journal_from_csv(
     order_transactions(rules, &mut txns);
     let context = CsvContext {
         name: name.to_string(),
+        rules_file: rules_file.to_string(),
         rules: rules.clone(),
         groups,
     };
@@ -1091,7 +1096,7 @@ fn rule_record_count(
 }
 
 /// An error if a record has fewer than two fields (validateCsv).
-fn validate_csv(name: &str, groups: &[LocatedGroup]) -> Result<(), String> {
+fn validate_csv(rules_file: &str, name: &str, groups: &[LocatedGroup]) -> Result<(), String> {
     match groups
         .iter()
         .find(|(_, recs)| recs.iter().any(|r| r.len() < 2))
@@ -1099,6 +1104,7 @@ fn validate_csv(name: &str, groups: &[LocatedGroup]) -> Result<(), String> {
         Some(((l1, l2), recs)) => Err(format!(
             "{}This CSV record has less than two fields.\nPerhaps the separator is wrong (it can be set with a separator rule).",
             crate::model::errors::csv_record_error_prefix(
+                rules_file,
                 name,
                 *l1,
                 l2 + 1,
@@ -1143,6 +1149,7 @@ fn order_transactions(rules: &CsvRules, txns: &mut [Transaction]) {
 /// and the local one, in minutes).
 struct Converter<'a> {
     rules: &'a CsvRules,
+    rules_file: &'a str,
     zoned: bool,
     tz_in: Option<i64>,
     tz_out: i64,
@@ -1165,6 +1172,7 @@ impl Converter<'_> {
     ) -> Result<Transaction, String> {
         let rules = self.rules;
         let errpfx = crate::model::errors::csv_record_error_prefix(
+            self.rules_file,
             &pos.0.file,
             pos.0.line,
             pos.1.line,

@@ -68,7 +68,7 @@ commodities.test
 commodity-aliases.test
 compound-charts.test
 csv-encoding.test
-csv.test:1-81,83-121
+csv.test
 descriptions.test
 errors/accounts.test
 errors/ambiguousalias.test
@@ -79,7 +79,14 @@ errors/basis.test
 errors/commodities.test
 errors/confargs.test
 errors/confparse.test
+errors/csvaccountparse.test
+errors/csvamountonenonzero.test
+errors/csvamountparse.test
+errors/csvbalanceparse.test
 errors/csvbalancetypeparse.test
+errors/csvcurrencyparse.test
+errors/csvdateformat.test
+errors/csvdateparse.test
 errors/csvdaterule.test
 errors/csvdecimalmarkparse.test
 errors/csvifblocknomatchers.test
@@ -88,7 +95,9 @@ errors/csviftablefieldnames.test
 errors/csviftablenonempty.test
 errors/csviftablevaluecount.test
 errors/csvskipvalue.test
+errors/csvstatusparse.test
 errors/csvstdinrules.test
+errors/csvtwofields.test
 errors/lots-gain.test
 errors/lots-name.test
 errors/lots-nolots.test

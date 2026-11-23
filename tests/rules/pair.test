@@ -170,7 +170,7 @@ $ ./csvtest.sh
 This transaction is unbalanced\.
 The real postings' sum should be 0 but is -10\.00
   -100\.00  \+  90\.00  =  -10\.00
-this entry was converted from:
+this entry was converted with rules file input\.rules, from:
 record: 2026-09-30,09:24:50,A,Source,-100\.00,2026-09-30,09:24:50,B,Destination,90\.00
 row 1:
   %1 date    2026-09-30
