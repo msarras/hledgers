@@ -75,12 +75,15 @@ pub fn posting_error_excerpt(
     });
     let rel = match index {
         None => 0,
+        // The posting's own comment lines follow it, so only the earlier
+        // postings' lines are counted.
         Some(i) => {
             comment_extra_lines(&t.comment)
-                + t.postings[..=i]
+                + t.postings[..i]
                     .iter()
                     .map(|q| 1 + comment_extra_lines(&q.comment))
                     .sum::<usize>()
+                + 1
         }
     };
     let line = clamp_to_transaction_lines(t, t.pos.0.line + rel);
@@ -97,9 +100,10 @@ pub fn posting_error_excerpt_by_index(t: &Transaction, idx: usize, cols: Columns
     let rel = comment_extra_lines(&t.comment)
         + t.postings
             .iter()
-            .take(idx + 1)
+            .take(idx)
             .map(|q| 1 + comment_extra_lines(&q.comment))
-            .sum::<usize>();
+            .sum::<usize>()
+        + 1;
     let line = clamp_to_transaction_lines(t, t.pos.0.line + rel);
     let ex = decorate_posting_excerpt(line, rel, cols, &transaction_text(t));
     (t.pos.0.file.to_string(), line, ex)
