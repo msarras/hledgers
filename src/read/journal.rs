@@ -1233,13 +1233,17 @@ impl<'a> JournalParser<'a, '_> {
         Ok(())
     }
 
-    /// `apply account NAME` (applyaccountdirectivep).
+    /// `apply account NAME` (applyaccountdirectivep). One `:` ending the
+    /// name is dropped, as in Ledger (parentaccountnamep).
     fn apply_account_directivep(&mut self) -> R<()> {
         self.c.eat_str("apply");
         self.c.skip_spaces();
         self.c.eat_str("account");
         self.spaces1(&[])?;
-        let parent = accountnamep(&mut self.c, true)?;
+        let mut parent = accountnamep(&mut self.c, true)?;
+        if parent.ends_with(':') {
+            parent.pop();
+        }
         if !self.c.eat('\n') {
             return Err(self.c.unexpected(&[Item::label("newline")]).into());
         }

@@ -140,7 +140,7 @@ journal/directive-commodity.test
 journal/directive-decimal-mark.test
 journal/directive-default-commodity.test
 journal/directive-payee.test
-journal/directives.test:1,3,7
+journal/directives.test:1-3,7
 journal/fastpath.test:1-5,7-8,10,12,14-15
 journal/gain.test
 journal/include/include.test:1-23,25-33
