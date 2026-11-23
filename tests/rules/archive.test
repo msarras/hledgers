@@ -1,0 +1,15 @@
+# * the archive rule, where hledgers differs from hledger
+
+# ** 1. Two data files imported with the same rules on the same day are both
+# archived, the second under a numbered name, and each archive holds its own
+# data. hledger writes the second over the first, losing it (hledger issue
+# 2515).
+$ d=$(mktemp -d); mkdir -p $d/rules $d/data; printf '2020-01-01 x\n  (a)  1\n' >$d/main.journal; printf 'source foo*.csv\narchive\nfields date,description,amount\n' >$d/rules/foo.rules; printf '2020-01-02,jan,1\n' >$d/data/foo1.csv; printf '2020-02-02,feb,2\n' >$d/data/foo2.csv; hledger -f $d/main.journal import >/dev/null 2>&1; hledger -f $d/main.journal import 2>&1 | sed -E "s|$d|D|; s/[0-9]+-[0-9]+-[0-9]+/DATE/"; ls $d/data; ls $d/data/archive | sed -E 's/[0-9]+-[0-9]+-[0-9]+/DATE/'; printf 'source ./data/archive/foo.????-??-??.csv\nfields date,description,amount\n' >$d/first.rules; hledger -f $d/first.rules descriptions; printf 'source ./data/archive/foo.*.2.csv\nfields date,description,amount\n' >$d/second.rules; hledger -f $d/second.rules descriptions; rm -rf $d
+archiving D/data/archive/foo.DATE.2.csv
+imported 1 new transactions from foo.rules to D/main.journal
+archive
+foo.DATE.2.csv
+foo.DATE.csv
+jan
+feb
+>= 0

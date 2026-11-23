@@ -221,6 +221,7 @@ register/unordered-dates.test
 related.test
 rewrite.test
 roi.test
+rules/archive.test
 rules/dotted-symbols.test
 rules/error-sweep.test
 rules/get-prices.test

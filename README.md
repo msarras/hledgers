@@ -188,6 +188,13 @@ details (the heading gradient of `help`, charts coloured for the terminal's
 background) are not reproduced. `--version` prints hledger's version and
 then hledgers' own.
 
+Deliberate differences, where hledger loses data or reports a wrong number
+and its issue is still open: `import` with an `archive` rule never writes
+over a file in the archive. Data archived under the same rules file name
+and date as an earlier file is saved as `RULES.DATE.2.EXT`, then `.3` and so
+on, where hledger replaces the earlier file
+([hledger #2515](https://github.com/hledgerorg/hledger/issues/2515)).
+
 ## Download
 
 Each release on the repository's Releases page carries archives built by

@@ -323,7 +323,10 @@ fn latest_archive(archive_dir: &str, rules_file: &str) -> Option<String> {
 /// Save imported data in the archive directory, created if need be, as
 /// `RULESNAME.DATE.EXT`: the data file's modification date (UTC) and
 /// extension, or for generated data, today and `.csv` (saveToArchive,
-/// archiveFileName).
+/// archiveFileName). A file already archived under that name is kept: the
+/// data gets the first unused name `RULESNAME.DATE.N.EXT`, from N = 2, where
+/// hledger writes over it, losing the earlier of two files imported with
+/// the same rules and date (hledger issue 2515).
 fn save_to_archive(
     archive_dir: &str,
     rules_file: &str,
@@ -335,7 +338,7 @@ fn save_to_archive(
     std::fs::create_dir_all(archive_dir)
         .map_err(|e| io_error(archive_dir, "createDirectory", e))?;
     let base = take_base_name(rules_file);
-    let name = match data_file {
+    let (day, ext) = match data_file {
         Some(f) => {
             let modified = std::fs::metadata(f)
                 .and_then(|m| m.modified())
@@ -346,11 +349,16 @@ fn save_to_archive(
             let day = crate::dates::Day::from_ymd(1970, 1, 1)
                 .expect("a valid date")
                 .add_days(secs.div_euclid(86_400));
-            format!("{base}.{day}{}", take_extension(f))
+            (day, take_extension(f))
         }
-        None => format!("{base}.{}.csv", crate::dates::current_day()),
+        None => (crate::dates::current_day(), ".csv"),
     };
-    let path = path_join(archive_dir, &name);
+    let mut path = path_join(archive_dir, &format!("{base}.{day}{ext}"));
+    let mut n = 1;
+    while super::file_exists(&path) {
+        n += 1;
+        path = path_join(archive_dir, &format!("{base}.{day}.{n}{ext}"));
+    }
     eprintln!("archiving {path}");
     std::fs::write(&path, data).map_err(|e| io_error(&path, "withFile", e))
 }
