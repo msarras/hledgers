@@ -193,7 +193,18 @@ and its issue is still open: `import` with an `archive` rule never writes
 over a file in the archive. Data archived under the same rules file name
 and date as an earlier file is saved as `RULES.DATE.2.EXT`, then `.3` and so
 on, where hledger replaces the earlier file
-([hledger #2515](https://github.com/hledgerorg/hledger/issues/2515)).
+([hledger #2515](https://github.com/hledgerorg/hledger/issues/2515)). And
+`roi` counts the realised gain of a transaction that disposes of the
+investment's lots as its profit whether or not `--pnl` matches the gain
+posting, so that a sale takes out its proceeds, as it does without lot
+tracking. hledger counts the gain only if `--pnl` matches its account
+(`--pnl revenues:gain`, which gives the same result in both), and otherwise
+treats the sale as a withdrawal of the cost basis, reporting a return of 0%
+on a purchase sold at a profit
+([hledger #2832](https://github.com/hledgerorg/hledger/issues/2832)); the
+embedded manual's "Using roi with lots" still describes that. The gain
+posting holds the whole transaction's gain, so a transaction that also
+disposes of lots outside the investment has their gain counted too.
 
 ## Download
 

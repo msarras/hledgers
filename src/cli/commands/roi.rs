@@ -14,6 +14,7 @@ use crate::cli::opts::CliOpts;
 use crate::console::usage_error;
 use crate::dates::{Day, Period};
 use crate::decimal::Decimal;
+use crate::lots::{is_dispose_posting, is_gain_posting};
 use crate::model::{Journal, Posting, PostingRef, Transaction};
 use crate::query::{Query, parse_query};
 use crate::reports::opts::ReportOpts;
@@ -390,8 +391,20 @@ impl Roi<'_> {
         self.investment.matches_posting(PostingRef::new(t, p))
     }
 
+    /// Whether a posting is profit or loss of the investment: outside it,
+    /// and matched by --pnl, or the realised gain of a transaction that
+    /// disposes of the investment's lots. The cost of a lot's disposal is
+    /// its cost basis, so the gain is the rest of what the sale takes out;
+    /// hledger counts it only if --pnl matches its account, and otherwise
+    /// reports no return on a sale at a profit (hledger issue 2832). A gain
+    /// posting holds the whole transaction's gain, also that of lots
+    /// disposed of outside the investment.
     fn is_pnl(&self, t: &Transaction, p: &Posting) -> bool {
-        !self.is_investment(t, p) && self.pnl.matches_posting(PostingRef::new(t, p))
+        !self.is_investment(t, p)
+            && (self.pnl.matches_posting(PostingRef::new(t, p))
+                || (is_gain_posting(p)
+                    && (t.real_postings())
+                        .any(|q| is_dispose_posting(q) && self.is_investment(t, q))))
     }
 
     /// The investment's holdings at the end of this day, with their costs
@@ -523,13 +536,14 @@ impl Roi<'_> {
         check_valued(requested, sv.expected.as_ref(), date, valued)
     }
 
-    /// The amounts of the real postings the query matches in the
-    /// investment transactions, by date, without zeros (calculateCashFlow).
-    fn cash_flow(&self, q: &Query) -> Vec<(Day, MixedAmount)> {
+    /// The amounts of the real postings outside the investment in its
+    /// transactions, those that are profit or loss or those that are not,
+    /// by date, without zeros (calculateCashFlow).
+    fn cash_flow(&self, pnl: bool) -> Vec<(Day, MixedAmount)> {
         let mut flows = Vec::new();
         for &t in &self.trans {
             for p in t.real_postings() {
-                if q.matches_posting(PostingRef::new(t, p)) && !p.amount.is_zero() {
+                if !self.is_investment(t, p) && self.is_pnl(t, p) == pnl && !p.amount.is_zero() {
                     flows.push((self.posting_day(t, p), p.amount.clone()));
                 }
             }
@@ -611,14 +625,11 @@ impl Roi<'_> {
                 .map(|(d, m)| Ok((d, self.value(last_day, d, &m)?)))
                 .collect()
         };
-        let not = |q: &Query| Query::Not(Box::new(q.clone()));
         // the other postings of the investment transactions, where the money
         // comes from or goes to: their commodity, after valuation, is the
         // one the investment should be valued in
-        let other_flows =
-            in_span(self.cash_flow(&Query::And(vec![not(&self.investment), not(&self.pnl)])))?;
-        let pnl =
-            in_span(self.cash_flow(&Query::And(vec![not(&self.investment), self.pnl.clone()])))?;
+        let other_flows = in_span(self.cash_flow(false))?;
+        let pnl = in_span(self.cash_flow(true))?;
         let expected = match &self.ropts.value {
             None => None,
             Some(v) => {

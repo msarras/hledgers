@@ -10,6 +10,7 @@ journal/fastpath.test:6  by-design: hledgers has no fast-path parser (HLEDGER_FA
 journal/fastpath.test:9  by-design: as journal/fastpath.test:6, with HLEDGER_FASTPATH=check (no fast path to check against the general parser)
 journal/fastpath.test:11  by-design: as journal/fastpath.test:6, with HLEDGER_FASTPATH=check (no fast path to check against the general parser)
 journal/fastpath.test:13  by-design: as journal/fastpath.test:6, with HLEDGER_FASTPATH=check (no fast path to check against the general parser)
+roi.test:43  by-design: hledgers counts a lot disposal's realised gain as the investment's profit without --pnl (README, "Deliberate differences"; hledger issue 2832), so this sale shows $50 of profit where the case expects none; tests/rules/roi-lots.test has the case with hledgers' result
 init.test:1  diff other than `diff - FILE` (diff -r of the files init wrote)
 init.test:3  test other than `test -e PATH`
 init.test:4  command substitution other than $(pwd) or $(mktemp)

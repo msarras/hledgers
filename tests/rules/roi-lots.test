@@ -1,0 +1,98 @@
+# * roi with lots, where hledgers differs from hledger
+
+# ** 1. A sale of lots at a profit counts its realised gain without --pnl,
+# giving what --pnl revenues:gain gives (hledger's roi.test case 42).
+# hledger counts the sale as a withdrawal of its cost basis only, and
+# reports no return (its roi.test case 43, listed as by design; hledger
+# issue 2832).
+<
+2024-01-01 buy
+    assets:cash        -$100
+    assets:broker      10 AAPL {$10}
+
+P 2024-06-01 AAPL $15
+
+2024-06-01 sell
+    assets:broker      -10 AAPL {$10} @ $15
+    assets:cash         $150
+    revenues:gain      -$50
+
+$ hledger -f - roi --inv assets:broker --value=then,$ -Y
++---++------------+------------++---------------+----------+-------------+-----++---------++------------+----------+
+|   ||      Begin |        End || Value (begin) | Cashflow | Value (end) | PnL ||     IRR || TWR/period | TWR/year |
++===++============+============++===============+==========+=============+=====++=========++============+==========+
+| 1 || 2024-01-01 | 2024-12-31 ||             0 |     $-50 |           0 | $50 || 164.94% ||     50.00% |   49.88% |
++---++------------+------------++---------------+----------+-------------+-----++---------++------------+----------+
+
+>= 0
+
+# ** 2. The same with a commodity declared as lot-tracked, a gain posting
+# that hledgers infers, and a fee: the sale takes out its proceeds, as it
+# does without lot tracking, shown as the lots' cost basis and their gain.
+<
+commodity 1.0 VTS  ; lots:
+P 2025-03-13 VTS $100
+2025-01-23 buy VTS
+    assets:vts            10 VTS @ $80
+    assets:cash
+2025-03-13 sell VTS
+    assets:vts            -10 VTS @ $100
+    expenses:fees          $5
+    assets:cash          $995
+
+$ hledger -f - roi --inv vts --cashflow
+
+IRR cash flows for 2025-01-23 - 2025-03-13
++------------++-------------+---------------------+-------------+--------+
+|            || Description | Investment, at cost | Profit/loss | Amount |
++============++=============+=====================+=============+========+
+| 2025-01-23 ||     buy VTS |                $800 |           0 |  $-800 |
+| 2025-03-13 ||    sell VTS |               $-800 |        $200 |  $1000 |
++------------++-------------+---------------------+-------------+--------+
+Amounts are from your point of view: what you put in is negative, what you take out (or still have) positive.
+
+
+TWR returns for period 2025-01-23 - 2025-03-13
++---++------------+------------+---------------++---------------+----------+-------------+-------------++-----------+---------------+
+|   ||      Begin |        End |          Part || Value (begin) | Deposits | Withdrawals | Value (end) || Return, % | Cumulative, % |
++===++============+============+===============++===============+==========+=============+=============++===========+===============+
+| 1 || 2025-01-23 | 2025-01-23 |    cash flows ||             0 |     $800 |           0 |         $10 ||    -98.75 |        -98.75 |
+| 2 || 2025-01-24 | 2025-03-12 | no cash flows ||           $10 |        0 |           0 |         $10 ||      0.00 |        -98.75 |
+| 3 || 2025-03-13 | 2025-03-13 |    cash flows ||           $10 |        0 |      $-1000 |           0 ||   9900.00 |         25.00 |
++---++------------+------------+---------------++---------------+----------+-------------+-------------++-----------+---------------+
+Each row's return is (Value (end) - Withdrawals) / (Value (begin) + Deposits) - 1; they are chained.
+Total period TWR: 25.00%.
+Period: 0.14 years.
+Annualized TWR: 410.42%
+
++---++------------+------------++---------------+----------+-------------+------++---------++------------+----------+
+|   ||      Begin |        End || Value (begin) | Cashflow | Value (end) |  PnL ||     IRR || TWR/period | TWR/year |
++===++============+============++===============+==========+=============+======++=========++============+==========+
+| 1 || 2025-01-23 | 2025-03-13 ||             0 |    $-200 |           0 | $200 || 427.69% ||     25.00% |  410.42% |
++---++------------+------------++---------------+----------+-------------+------++---------++------------+----------+
+
+>= 0
+
+# ** 3. A realised gain is not the profit of an investment whose lots the
+# transaction does not dispose of: here the fund bought with the proceeds,
+# as in hledger.
+<
+2024-01-01 buy
+    assets:cash        -$100
+    assets:broker      10 AAPL {$10}
+
+2024-06-01 sell the shares and buy a fund
+    assets:broker      -10 AAPL {$10} @ $15
+    assets:fund         150 FUND @ $1
+    revenues:gain      -$50
+
+P 2024-12-31 FUND $1.10
+
+$ hledger -f - roi --inv assets:fund --value=then,$ -Y
++---++------------+------------++---------------+----------+-------------+--------++--------++------------+----------+
+|   ||      Begin |        End || Value (begin) | Cashflow | Value (end) |    PnL ||    IRR || TWR/period | TWR/year |
++===++============+============++===============+==========+=============+========++========++============+==========+
+| 1 || 2024-01-01 | 2024-12-31 ||             0 |  $150.00 |     $165.00 | $15.00 || 17.67% ||     10.00% |    9.98% |
++---++------------+------------++---------------+----------+-------------+--------++--------++------------+----------+
+
+>= 0

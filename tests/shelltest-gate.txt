@@ -220,7 +220,7 @@ register/title.test
 register/unordered-dates.test
 related.test
 rewrite.test
-roi.test
+roi.test:1-42,44-49
 rules/archive.test
 rules/dotted-symbols.test
 rules/error-sweep.test
@@ -229,6 +229,7 @@ rules/import-upstream.test
 rules/lazy-errors.test
 rules/let-split.test
 rules/pair.test
+rules/roi-lots.test
 run.test
 stats.test
 table-rendering.test
