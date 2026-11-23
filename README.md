@@ -55,12 +55,12 @@ embedded documents and the benchmark journals; it is never built.
 
 The port is complete up to hledger commit fb09198fc, the submodule's commit
 until 2026-11-23. Of what hledger changed from there to 61d999db5, the
-submodule's commit now, the fixes and small improvements are ported; the
-new features are not, though the embedded manuals describe them: the
-`assert` directive (an `assert` line is read and ignored, as before), the
-`balance:` and `change:` queries and `amt:` with a commodity, `holdings`
-over a period (and its changes to weights, sold-off holdings and charts),
-the `files` options, and the `init` command. The port covers the journal reader
+submodule's commit now, the fixes and small improvements are ported, and
+of the new features the `assert` directive and the `balance:` and `change:`
+queries, with `amt:` taking a commodity. The others are not, though the
+embedded manuals describe them: `holdings` over a period (and its changes
+to sold-off holdings and charts), the `files` options, and the `init`
+command. The port covers the journal reader
 and writer, valuation, cost conversion, lot tracking, the listing commands, the balance reports, the
 register reports and holdings, with all their output formats, the CSV,
 timeclock and timedot readers, the import command, and the command-line
@@ -153,8 +153,8 @@ eleven built-in catalogs or the user's own, and `--write-lang` starts a
 translation. Today's date and CSV time zones use the local time zone;
 register and text charts use the terminal's width; long help and reports
 go through a pager on a terminal; `--view` opens the output in a viewer;
-`--test` runs 142 unit tests and doctests, the 131 ported from hledger's
-(whose own `--test` runs 326) and 11 of its own on lots. `run` runs commands one after
+`--test` runs 147 unit tests and doctests, the 135 ported from hledger's
+(whose own `--test` runs 356) and 12 of its own, 11 on lots. `run` runs commands one after
 another, from its command line, files or standard input, reading each
 journal once, and can collect their outputs into one html page; `repl`
 does so at a prompt (with line editing on a terminal), reloading changed
@@ -168,10 +168,11 @@ Coinbase for the pairs a tag names (see Prices fetched by `get`). `setup`
 checks the installation, the terminal and the default journal, contacting
 hledger.org over HTTPS (pure Rust TLS: rustls with a
 RustCrypto provider, TLS 1.3 only). Of hledger's
-2621 functional test cases 2461 pass byte-identically, all of them gated,
-with this repo's 100. Another 145 fail: they test those new features (the
-`assert` directive in 49 cases, the queries in 44, `holdings` in 34, `files`
-in 10 and `init` in 8). Eight
+2621 functional test cases 2562 pass byte-identically, all of them gated,
+with this repo's 102. Another 44 fail: they test those features (`holdings`
+in 26 cases, `files` in 10 and `init` in 8; three of the `holdings` cases
+use `change:`, which selects the same lines here, and fail on the period's
+gains they also show). Eight
 more of the `init` and `assert` cases use shell constructs the harness does
 not run. The other seven are listed as by design and not run:
 four (`journal/fastpath.test` 6, 9, 11 and 13) check the statistics line of
@@ -583,7 +584,9 @@ and directives:
 A `.` before a digit still begins the number, as in hledger: `$.50` and
 `EUR.50` are 0.50 dollars and euros. A symbol can not begin with a `.`, and
 one with a `.` before anything but a letter, such as `A.` or `A.5`, still
-needs quotes. Quoted symbols are read as before. Symbols are written as
+needs quotes. Quoted symbols are read as before. The argument of an
+`amt:`, `change:` or `balance:` query reads a symbol the same way, so
+`balance:'>10 VEQT.TO'` works, where hledger needs the quotes. Symbols are written as
 they are read, without quotes when they read back without them, so
 `"VEQT.TO"` is printed as `VEQT.TO` where hledger keeps the quotes.
 
