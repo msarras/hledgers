@@ -42,8 +42,12 @@ use crate::text::is_space;
 /// includer's, and its changes do not return to the includer.
 #[derive(Clone, Debug)]
 pub struct ParseState {
-    /// The year of dates written without one (Y), initially this year.
+    /// The year of dates written without one (Y, apply year), initially
+    /// this year.
     pub year: Option<i64>,
+    /// The default years in effect before each open apply year directive,
+    /// outermost first: end apply year restores, and removes, the last.
+    pub apply_years: Vec<Option<i64>>,
     /// The commodity of amounts written without one, and its style (D).
     pub default_commodity: Option<(Sym, AmountStyle)>,
     /// The decimal mark numbers must use (decimal-mark).
@@ -63,6 +67,7 @@ impl Default for ParseState {
     fn default() -> ParseState {
         ParseState {
             year: None,
+            apply_years: Vec::new(),
             default_commodity: None,
             decimal_mark: None,
             parent_accounts: Vec::new(),
@@ -491,7 +496,7 @@ impl<'a> JournalParser<'a, '_> {
             Some(Self::commodity_directivep)
         } else if starts("decimal-mark") {
             Some(Self::decimal_mark_directivep)
-        } else if starts("Y") || starts("year") || starts("apply year") {
+        } else if starts("Y") || starts("year") {
             Some(Self::default_year_directivep)
         } else if starts("D") {
             Some(Self::default_commodity_directivep)
@@ -513,8 +518,14 @@ impl<'a> JournalParser<'a, '_> {
             Some(Self::end_aliases_directivep)
         } else if words(&["apply", "account"]) {
             Some(Self::apply_account_directivep)
+        } else if words(&["apply", "year"]) {
+            Some(Self::apply_year_directivep)
+        } else if bare_end_len(rest).is_some() {
+            Some(Self::bare_end_directivep)
         } else if words(&["end", "apply", "account"]) {
             Some(Self::end_apply_account_directivep)
+        } else if words(&["end", "apply", "year"]) {
+            Some(Self::end_apply_year_directivep)
         } else if [
             "apply fixed",
             "apply tag",
@@ -531,14 +542,9 @@ impl<'a> JournalParser<'a, '_> {
             Some(Self::ignored_line)
         } else if starts("C") {
             Some(Self::commodity_conversion_directivep)
-        } else if [
-            "define",
-            "end apply fixed",
-            "end apply tag",
-            "end apply year",
-        ]
-        .iter()
-        .any(|k| starts(k))
+        } else if ["define", "end apply fixed", "end apply tag"]
+            .iter()
+            .any(|k| starts(k))
         {
             Some(Self::ignored_line)
         } else if starts("end") {
@@ -570,36 +576,38 @@ impl<'a> JournalParser<'a, '_> {
     /// first word or description expected, and as much input unexpected as
     /// the longest of those words.
     fn no_directive_error(&self) -> ParseError {
-        const WORDS: [&str; 20] = [
+        const WORDS: [&str; 19] = [
             "--",
             "A ",
             "account",
             "alias",
             "apply fixed",
             "apply tag",
-            "assert",
             "bucket ",
             "capture",
             "check",
             "commodity",
             "define",
+            "end",
             "end apply fixed",
             "end apply tag",
-            "end apply year",
             "eval",
             "expr",
             "include",
             "python",
             "value",
         ];
-        const LABELS: [&str; 11] = [
+        const LABELS: [&str; 14] = [
             "apply account directive",
+            "apply year directive",
+            "assert directive",
             "commodity conversion",
             "decimal mark",
             "default commodity",
             "default year",
             "end aliases directive",
             "end apply account directive",
+            "end apply year directive",
             "end tag or end apply tag directive",
             "ignored-price commodity",
             "payee directive",
@@ -1128,19 +1136,64 @@ impl<'a> JournalParser<'a, '_> {
 
     /// `Y YEAR`, `year YEAR` or `apply year YEAR` (defaultyeardirectivep).
     fn default_year_directivep(&mut self) -> R<()> {
-        for k in ["Y", "year", "apply year"] {
-            if self.c.eat_str(k) {
-                break;
-            }
-        }
+        let _ = self.c.eat_str("Y") || self.c.eat_str("year");
+        self.st.year = Some(self.year_argumentp()?);
+        Ok(())
+    }
+
+    /// A year directive's year, and the rest of its line.
+    fn year_argumentp(&mut self) -> R<i64> {
         self.c.skip_spaces();
         let mut p = Parser::new(self.c.src);
         p.pos = self.c.pos;
         let y = crate::dates::yearp(&mut p)?;
         self.c.pos = p.pos;
         rest_of_line(&mut self.c);
+        Ok(y)
+    }
+
+    /// `apply year YEAR`: the default year until the matching end apply
+    /// year, the current one being saved (applyyeardirectivep).
+    fn apply_year_directivep(&mut self) -> R<()> {
+        self.c.eat_str("apply");
+        self.c.skip_spaces();
+        self.c.eat_str("year");
+        let y = self.year_argumentp()?;
+        self.st.apply_years.push(self.st.year);
         self.st.year = Some(y);
         Ok(())
+    }
+
+    /// `end apply year`: the default year in effect before the matching
+    /// apply year (endapplyyeardirectivep).
+    fn end_apply_year_directivep(&mut self) -> R<()> {
+        let off = self.c.pos;
+        rest_of_line(&mut self.c);
+        match self.st.apply_years.pop() {
+            Some(y) => {
+                self.st.year = y;
+                Ok(())
+            }
+            None => Err(self.fail_from(off, "end apply year has no matching apply year")),
+        }
+    }
+
+    /// Ledger's bare `end` or `end apply`, which closes the innermost apply
+    /// block: an error, since hledger needs the kind of block named
+    /// (bareenddirectivep).
+    fn bare_end_directivep(&mut self) -> R<()> {
+        let off = self.c.pos;
+        self.c.pos += bare_end_len(self.c.rest()).unwrap_or(0);
+        Err(self.fail_from(
+            off,
+            "hledger needs the kind of apply block here:\nend apply account, end apply fixed, end apply tag, or end apply year",
+        ))
+    }
+
+    /// A failure with this message, shown at `off` and raised here
+    /// (customFailure of a parseErrorAt).
+    fn fail_from(&self, off: usize, msg: &str) -> Failure {
+        Failure::Here(ParseError::fail_at_raised(self.c.src, off, self.c.pos, msg))
     }
 
     /// `D AMOUNT`, setting the default commodity and its style
@@ -1249,13 +1302,10 @@ impl<'a> JournalParser<'a, '_> {
 
     /// `end apply account` (endapplyaccountdirectivep).
     fn end_apply_account_directivep(&mut self) -> R<()> {
+        let off = self.c.pos;
         rest_of_line(&mut self.c);
         if self.st.parent_accounts.pop().is_none() {
-            return Err(Failure::Here(ParseError::trivial(
-                self.c.pos,
-                Some(Item::tokens("End of apply account block with no beginning")),
-                &[],
-            )));
+            return Err(self.fail_from(off, "end apply account has no matching apply account"));
         }
         Ok(())
     }
@@ -1614,6 +1664,24 @@ fn alias_or_fail(aliases: &[AccountAlias], a: &str) -> Result<String, String> {
 
 /// Whether text starts with these words, separated by one or more spaces
 /// (keywordsp).
+/// The length of a bare `end` or `end apply` and the spaces after it, if
+/// that is all this line holds (bareenddirectivep's try).
+fn bare_end_len(s: &str) -> Option<usize> {
+    let spaces = |r: &str| {
+        r.len()
+            - r.trim_start_matches(crate::parse::is_non_newline_space)
+                .len()
+    };
+    let mut n = s.len() - s.strip_prefix("end")?.len();
+    let gap = spaces(&s[n..]);
+    if gap > 0 && s[n + gap..].starts_with("apply") {
+        n += gap + "apply".len();
+    }
+    n += spaces(&s[n..]);
+    let rest = &s[n..];
+    (rest.is_empty() || rest.starts_with('\n') || rest.starts_with("\r\n")).then_some(n)
+}
+
 fn keywords_match(s: &str, words: &[&str]) -> bool {
     let mut rest = s;
     for (i, w) in words.iter().enumerate() {
