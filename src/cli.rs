@@ -585,9 +585,13 @@ pub fn journal_transform(opts: &CliOpts, j: &mut Journal) -> Result<(), String> 
 /// with -B, convert to cost basis, and with --gain, make lot postings' cost
 /// basis their transacted cost, both before lot detail is collapsed (which
 /// merges a disposal's per-lot fragments, losing their bases); then
-/// collapse lot detail, unless --lots or --ignore-lots keeps it, or the
-/// command (holdings) aggregates lots itself.
+/// collapse lot detail, unless --lots or --ignore-lots keeps it. The
+/// holdings command gets the journal unchanged: it aggregates lots itself,
+/// and needs their units unconverted even with -B (maybePrepareLotDetail).
 fn prepare_lot_detail(opts: &CliOpts, j: &mut Journal) {
+    if opts.raw.string("command") == Some("holdings") {
+        return;
+    }
     if opts.spec.opts.conversion_op == Some(ConversionOp::ToCost) {
         journal_to_cost(ConversionOp::ToCost, j);
     }
@@ -596,9 +600,7 @@ fn prepare_lot_detail(opts: &CliOpts, j: &mut Journal) {
             p.amount = p.amount.map(|a| a.clone().set_cost_to_basis());
         }
     }
-    let keep_lots = opts.raw.bool("lots")
-        || opts.raw.bool("ignore-lots")
-        || opts.raw.string("command") == Some("holdings");
+    let keep_lots = opts.raw.bool("lots") || opts.raw.bool("ignore-lots");
     if !keep_lots {
         crate::lots::journal_collapse_lot_detail(j);
     }
