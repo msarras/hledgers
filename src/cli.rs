@@ -18,8 +18,8 @@ use std::ffi::OsString;
 
 use crate::amount::currency::to_currency_code;
 use crate::cli::commands::compound::compound_balance_command as compound;
-use crate::model::Journal;
-use crate::valuation::{ConversionOp, journal_to_cost};
+use crate::model::{Journal, LOTSPLIT_POSTING_TAG};
+use crate::valuation::ConversionOp;
 use opts::CliOpts;
 
 /// Run with these command-line arguments, program name first, and return the
@@ -581,26 +581,35 @@ pub fn journal_transform(opts: &CliOpts, j: &mut Journal) -> Result<(), String> 
     Ok(())
 }
 
-/// Prepare the journal's lot detail for the report (journalPrepareLotDetail):
-/// with -B, convert to cost basis, and with --gain, make lot postings' cost
-/// basis their transacted cost, both before lot detail is collapsed (which
-/// merges a disposal's per-lot fragments, losing their bases); then
-/// collapse lot detail, unless --lots or --ignore-lots keeps it. The
-/// holdings command gets the journal unchanged: it aggregates lots itself,
-/// and needs their units unconverted even with -B (maybePrepareLotDetail).
+/// Prepare the journal's lot detail for the report (journalPrepareLotDetail).
+/// Unless --lots or --ignore-lots keeps it, lot detail is collapsed, which
+/// merges the per-lot fragments of a split posting (a disposal from several
+/// lots, say), losing their cost bases; so with -B those fragments are
+/// converted to their cost basis first. Other amounts are left for each
+/// report's own conversion, which comes after query matching, so that cur:
+/// and amt: match the original commodity and quantity, as with -V and -X.
+/// With --gain, lot postings' cost basis becomes their transacted cost,
+/// also before the collapse. The holdings command gets the journal
+/// unchanged: it aggregates lots itself, and needs their units unconverted
+/// even with -B (maybePrepareLotDetail).
 fn prepare_lot_detail(opts: &CliOpts, j: &mut Journal) {
     if opts.raw.string("command") == Some("holdings") {
         return;
     }
-    if opts.spec.opts.conversion_op == Some(ConversionOp::ToCost) {
-        journal_to_cost(ConversionOp::ToCost, j);
+    let keep_lots = opts.raw.bool("lots") || opts.raw.bool("ignore-lots");
+    if !keep_lots && opts.spec.opts.conversion_op == Some(ConversionOp::ToCost) {
+        let fragments = (j.txns.iter_mut())
+            .flat_map(|t| &mut t.postings)
+            .filter(|p| p.has_tag(LOTSPLIT_POSTING_TAG));
+        for p in fragments {
+            p.amount = std::mem::take(&mut p.amount).to_cost_basis();
+        }
     }
     if opts.spec.opts.balance_calc == crate::reports::opts::BalanceCalculation::Gain {
         for p in j.txns.iter_mut().flat_map(|t| &mut t.postings) {
             p.amount = p.amount.map(|a| a.clone().set_cost_to_basis());
         }
     }
-    let keep_lots = opts.raw.bool("lots") || opts.raw.bool("ignore-lots");
     if !keep_lots {
         crate::lots::journal_collapse_lot_detail(j);
     }

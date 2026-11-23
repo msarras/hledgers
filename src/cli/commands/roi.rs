@@ -167,12 +167,18 @@ pub fn roi(opts: &CliOpts, j: &Journal) -> Result<String, String> {
     // last one of a day winning
     let mut changes: BTreeMap<Day, MixedAmount> = BTreeMap::new();
     let mut trade_prices: BTreeMap<Sym, BTreeMap<Day, Amount>> = BTreeMap::new();
+    // With -B each posting is converted to cost before the sum, which can
+    // merge amounts with different cost bases (lots, say), losing them.
     for &t in &r.trans {
         for p in t.real_postings().filter(|p| r.is_investment(t, p)) {
             let d = r.posting_day(t, p);
-            let total = match changes.remove(&d) {
-                Some(prev) => &p.amount + &prev,
+            let amount = match r.ropts.conversion_op {
+                Some(op) => r.to_cost(op, &p.amount),
                 None => p.amount.clone(),
+            };
+            let total = match changes.remove(&d) {
+                Some(prev) => &amount + &prev,
+                None => amount,
             };
             changes.insert(d, total);
             for a in p.amount.amounts() {

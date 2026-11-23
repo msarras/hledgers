@@ -190,7 +190,7 @@ print/long-account-name.test
 print/print-style.test
 print/print.test
 print/query-not-acct.test
-query-amt.test:1
+query-amt.test:1,6-9
 query-balance-change.test:6,12,43
 query-desc.test
 query-expr.test
