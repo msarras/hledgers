@@ -142,3 +142,19 @@ $ hledger -f - print -O ledger
     assets:cash                               $-1000
 
 >=0
+
+# ** 8. The argument of an amt:, change: or balance: query reads a dotted
+# symbol without quotes too, before or after the number.
+<
+2026-01-05 buy
+    assets:broker            12 VEQT.TO @ 45.00 CAD
+    assets:broker             3 BRK.B @ 500.00 CAD
+    assets:cash
+
+$ hledger -f - bal -N balance:'>10 VEQT.TO'
+             3 BRK.B
+          12 VEQT.TO  assets:broker
+
+# ** 9.
+$ hledger -f - reg amt:'<BRK.B 5' change:'3 BRK.B'
+2026-01-05 buy                  assets:broker              3 BRK.B       3 BRK.B
