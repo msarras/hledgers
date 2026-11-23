@@ -626,6 +626,37 @@ pub struct PeriodicTransaction {
     pub postings: Vec<Posting>,
 }
 
+/// Which rows an assert directive's query must match: none, or at least
+/// one (AssertQuantifier).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AssertQuantifier {
+    None,
+    Some,
+}
+
+/// An assert directive: a standing rule, a query that must match no rows,
+/// or some rows, of the equivalent balance report, over the whole journal
+/// or in every period of a period expression (AssertDirective). The query
+/// is kept as text; it is checked when read, and parsed again when the
+/// rule is checked.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AssertDirective {
+    pub quantifier: AssertQuantifier,
+    /// The period expression, if any: the rule is checked in each of its
+    /// periods.
+    pub period: Option<(Interval, DateSpan)>,
+    /// The period expression as written, or empty.
+    pub period_text: String,
+    /// The query as written.
+    pub query_text: String,
+    /// The periods of its skip lines, whose checks are skipped.
+    pub skips: Vec<DateSpan>,
+    /// The directive's lines as written, the assert line and any skip
+    /// lines, for error excerpts.
+    pub source_text: String,
+    pub pos: SourcePos,
+}
+
 /// A market price declared with a P directive (PriceDirective).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PriceDirective {
@@ -774,6 +805,8 @@ pub struct Journal {
     pub inferred_market_prices: Vec<MarketPrice>,
     pub txn_modifiers: Vec<TransactionModifier>,
     pub periodic_txns: Vec<PeriodicTransaction>,
+    /// The assert directives, in the order they were read.
+    pub asserts: Vec<AssertDirective>,
     pub txns: Vec<Transaction>,
     /// The items as read, shared by the journals derived from this one.
     pub items: Arc<Vec<JournalItem>>,
@@ -816,6 +849,7 @@ impl Journal {
             inferred_market_prices,
             txn_modifiers,
             periodic_txns,
+            asserts,
             txns: _,
             items,
             files,
@@ -840,6 +874,7 @@ impl Journal {
             inferred_market_prices: inferred_market_prices.clone(),
             txn_modifiers: txn_modifiers.clone(),
             periodic_txns: periodic_txns.clone(),
+            asserts: asserts.clone(),
             txns,
             items: items.clone(),
             files: files.clone(),

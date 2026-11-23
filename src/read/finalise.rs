@@ -101,10 +101,21 @@ pub fn journal_finalise(
     if iopts.infer_equity {
         j = costs::journal_infer_equity_from_costs(iopts.verbose_tags, j);
     }
-    match assertion_error {
-        Some(e) => Err(e),
-        None => Ok(j),
+    // now any balance assertion failure found above, then the assert
+    // directives, on the finalised journal, so that they see lot subaccounts
+    if let Some(e) = assertion_error {
+        return Err(e);
     }
+    if check_assertions(iopts) {
+        super::asserts::journal_check_asserts(iopts.today, &j)?;
+    }
+    Ok(j)
+}
+
+/// Whether balance assertions and assert directives are checked: unless
+/// `-I` is given without `--strict` or `check assertions`.
+fn check_assertions(iopts: &InputOpts) -> bool {
+    !iopts.balancing.ignore_assertions || iopts.strict || iopts.checking("assertions")
 }
 
 /// Note when the journal was read (journalSetLastReadTime).
@@ -632,10 +643,8 @@ fn journal_balance_transactions_and_defer_assertions(
     iopts: &InputOpts,
     j: Journal,
 ) -> Result<(Journal, Option<String>), String> {
-    let check_assertions =
-        !iopts.balancing.ignore_assertions || iopts.strict || iopts.checking("assertions");
     let bopts = super::BalancingOpts {
-        ignore_assertions: !check_assertions,
+        ignore_assertions: !check_assertions(iopts),
         account_types: j.account_types.clone(),
         lotful_commodities: j.lotful_commodities(),
         account_lots_tags: j.account_lots_tags(),
@@ -741,6 +750,7 @@ pub fn journal_concat(mut j1: Journal, j2: Journal) -> Journal {
     j1.inferred_market_prices.extend(j2.inferred_market_prices);
     j1.txn_modifiers.extend(j2.txn_modifiers);
     j1.periodic_txns.extend(j2.periodic_txns);
+    j1.asserts.extend(j2.asserts);
     j1.txns.extend(j2.txns);
     Arc::make_mut(&mut j1.items).extend(Arc::unwrap_or_clone(j2.items));
     Arc::make_mut(&mut j1.files).extend(Arc::unwrap_or_clone(j2.files));

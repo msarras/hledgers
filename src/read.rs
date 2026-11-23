@@ -5,6 +5,7 @@
 //! excerpts.
 
 pub mod amount;
+pub mod asserts;
 pub mod balancing;
 pub mod checks;
 pub mod common;

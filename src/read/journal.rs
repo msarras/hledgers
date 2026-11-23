@@ -25,13 +25,15 @@ use crate::account::{
     account_name_without_posting_type, join_account_names,
 };
 use crate::amount::{Amount, AmountStyle, MixedAmount, Sym};
-use crate::dates::{Day, periodexprp};
+use crate::dates::{Day, Interval, periodexprp};
 use crate::model::{
-    AccountDeclarationInfo, Commodity, Journal, JournalItem, PayeeDeclarationInfo,
-    PeriodicTransaction, Posting, PriceDirective, SourcePos, Tag, TagDeclarationInfo,
-    TmPostingRule, Transaction, TransactionModifier,
+    AccountDeclarationInfo, AssertDirective, AssertQuantifier, Commodity, Journal, JournalItem,
+    PayeeDeclarationInfo, PeriodicTransaction, Posting, PriceDirective, SourcePos, Tag,
+    TagDeclarationInfo, TmPostingRule, Transaction, TransactionModifier,
 };
-use crate::parse::{Cursor, Item, PResult, ParseError, Parser, megaparsec_column};
+use crate::parse::{
+    Cursor, Item, PResult, ParseError, Parser, is_non_newline_space, megaparsec_column,
+};
 use crate::platform::{
     Glob, absolute_path, canonical_path, expand_double_stars, expand_home_path, normalise_path,
 };
@@ -504,6 +506,11 @@ impl<'a> JournalParser<'a, '_> {
             Some(Self::payee_directivep)
         } else if starts("tag") {
             Some(Self::tag_directivep)
+        } else if rest
+            .strip_prefix("assert")
+            .is_some_and(|r| r.starts_with(is_non_newline_space))
+        {
+            Some(Self::assert_directivep)
         } else {
             None
         };
@@ -529,7 +536,6 @@ impl<'a> JournalParser<'a, '_> {
         } else if [
             "apply fixed",
             "apply tag",
-            "assert",
             "A ",
             "bucket ",
             "capture",
@@ -1420,6 +1426,15 @@ impl<'a> JournalParser<'a, '_> {
         Ok(TransactionModifier { query, rules, pos })
     }
 
+    /// An assert directive, added to the journal's (assertdirectivep,
+    /// addAssertDirective).
+    fn assert_directivep(&mut self) -> R<()> {
+        let pos = self.pos();
+        let ad = assert_directivep(&mut self.c, self.iopts.today, pos)?;
+        self.j.asserts.push(ad);
+        Ok(())
+    }
+
     /// `~ PERIODEXPR` and a transaction's other parts, a periodic
     /// transaction rule (periodictransactionp). Partial and relative dates
     /// in the period expression are relative to January 1 of the default
@@ -1662,6 +1677,165 @@ fn alias_or_fail(aliases: &[AccountAlias], a: &str) -> Result<String, String> {
         .map_err(|e| format!("problem in account alias applied to {a}: {e}"))
 }
 
+/// An assert directive (assertdirectivep), the cursor being at its
+/// `assert` and a space:
+///
+/// ```text
+/// assert (none|some)[ PERIODEXPR][  QUERY]  [; COMMENT]
+///   [skip PERIOD  [; COMMENT]]...
+/// ```
+///
+/// A period expression follows the quantifier after one space, and a
+/// query follows the quantifier or the period expression after two or
+/// more. Relative dates in both are relative to `today`. The query is
+/// parsed to check it, and kept as text. Indented `skip` lines, allowed
+/// when the period expression has a report interval, each give a date or
+/// period (without a report interval) whose checks are skipped.
+fn assert_directivep(c: &mut Cursor, today: Day, pos: SourcePos) -> PResult<AssertDirective> {
+    let is_nonspace = |ch: char| !is_space(ch);
+    let line = |c: &Cursor| c.rest().split('\n').next().unwrap_or("").to_string();
+    let mut source_text = line(c);
+    c.eat_str("assert");
+    c.skip_spaces();
+    let quantifier_start = c.pos;
+    let quantifier = match c.take_while(is_nonspace) {
+        "none" => AssertQuantifier::None,
+        "some" => AssertQuantifier::Some,
+        _ => {
+            return Err(ParseError::at_region(
+                c.src,
+                quantifier_start,
+                c.pos,
+                "assert should be followed by none or some (and the query must match no rows, or some rows)",
+            ));
+        }
+    };
+    // one space, then something that is not a comment
+    let mut next = c.rest().chars();
+    let period = match (next.next(), next.next()) {
+        (Some(s), Some(n)) if is_non_newline_space(s) && n != ';' && !is_space(n) => {
+            c.bump();
+            let start = c.pos;
+            single_spaced_text1p(c, false)?;
+            let excerpt = &c.src[start..c.pos];
+            let mut p = Parser::new(excerpt);
+            let unparseable = |from: usize, msg: &str| {
+                ParseError::at_region(excerpt, from, excerpt.len(), msg).shifted(start)
+            };
+            let Ok(parsed) = periodexprp(&mut p, today) else {
+                return Err(unparseable(
+                    0,
+                    "could not parse this as a period expression\n\
+                     one space after none/some begins a period expression;\n\
+                     the query must follow two or more spaces",
+                ));
+            };
+            if p.pos < excerpt.len() {
+                return Err(unparseable(
+                    p.pos,
+                    "remainder of period expression cannot be parsed\n\
+                     perhaps you need to terminate the period expression with a double space?\n\
+                     a double space separates the period expression from the query",
+                ));
+            }
+            Some((parsed, excerpt.trim_matches(is_space).to_string()))
+        }
+        _ => None,
+    };
+    // what remains is the query, after two or more spaces, or nothing
+    c.skip_spaces();
+    let query_start = c.pos;
+    let query_text = noncomment_textp(c).trim_matches(is_space).to_string();
+    let checked =
+        crate::query::parse_query(today, &query_text).and_then(|(q, _)| q.split_row_terms());
+    if let Err(e) = checked {
+        return Err(ParseError::at_region(c.src, query_start, c.pos, &e));
+    }
+    following_commentp(c, &[])?;
+    // then any skip lines; a comment line was part of the comment above
+    let mut skips = Vec::new();
+    let mut first_skip = None;
+    while matches!(peek_after_spaces(c), (true, Some(ch)) if !is_space(ch)) {
+        c.skip_spaces();
+        source_text.push('\n');
+        source_text.push_str(&line(c));
+        let word_start = c.pos;
+        if c.take_while(is_nonspace) != "skip" {
+            return Err(ParseError::at_region(
+                c.src,
+                word_start,
+                c.pos,
+                "an indented line after an assert directive should be a skip subdirective, like:  skip 2026-05",
+            ));
+        }
+        if !c.skip_spaces() {
+            return Err(c.unexpected(&[]));
+        }
+        let start = c.pos;
+        let period_text = single_spaced_text1p(c, false)?;
+        let region = (start, c.pos);
+        let problem = |msg: &str| ParseError::at_region(c.src, region.0, region.1, msg);
+        match crate::dates::parse_period_expr(today, &period_text) {
+            Ok((Interval::NoInterval, span)) => skips.push(span),
+            Ok(_) => return Err(problem("a skip period can't have a report interval")),
+            Err(_) => {
+                return Err(problem(
+                    "could not parse this as a period (a date, or a period expression without a report interval)",
+                ));
+            }
+        }
+        first_skip.get_or_insert(region);
+        c.skip_spaces();
+        following_commentp(c, &[])?;
+    }
+    let has_interval = matches!(&period, Some(((i, _), _)) if *i != Interval::NoInterval);
+    if let Some((start, end)) = first_skip.filter(|_| !has_interval) {
+        return Err(ParseError::at_region(
+            c.src,
+            start,
+            end,
+            "skip is only allowed when the assert directive has a period expression with a report interval (like daily or monthly)",
+        ));
+    }
+    let (period, period_text) = period.unzip();
+    Ok(AssertDirective {
+        quantifier,
+        period,
+        period_text: period_text.unwrap_or_default(),
+        query_text,
+        skips,
+        source_text,
+        pos,
+    })
+}
+
+/// One assert directive given as text, such as a check command's argument,
+/// errors naming its source as `name` (parseAssertDirective).
+pub fn parse_assert_directive(
+    today: Day,
+    name: &str,
+    text: &str,
+) -> Result<AssertDirective, String> {
+    let src = format!("{}\n", text.trim_end_matches(is_space));
+    let mut c = Cursor::new(&src);
+    let pos = SourcePos::new(&Arc::from(name), 1, 1);
+    let starts = (src.strip_prefix("assert")).is_some_and(|r| r.starts_with(is_non_newline_space));
+    let parsed = if starts {
+        assert_directivep(&mut c, today, pos)
+    } else {
+        // as much input unexpected as the word is long
+        let found: String = src.chars().take("assert".len()).collect();
+        let expected = [Item::label("assert directive")];
+        Err(ParseError::trivial(0, Some(Item::Tokens(found)), &expected))
+    };
+    parsed
+        .and_then(|ad| match c.at_end() {
+            true => Ok(ad),
+            false => Err(c.unexpected(&[Item::EndOfInput])),
+        })
+        .map_err(|e| e.pretty(name, &src))
+}
+
 /// Whether text starts with these words, separated by one or more spaces
 /// (keywordsp).
 /// The length of a bare `end` or `end apply` and the spaces after it, if
@@ -1838,6 +2012,95 @@ commodity kt  ; alias: 10 users
         let t = txn("2000-01-01\n  a:b:c  1\n  a b:c\n");
         assert_eq!(&*t.postings[0].account, "a:b:c");
         assert_eq!(&*t.postings[1].account, "a b:c");
+    }
+
+    // tests_JournalReader "assertdirectivep".
+    #[cfg_attr(test, test)]
+    pub(crate) fn assert_directives() {
+        use AssertQuantifier::{None as NoRows, Some as SomeRows};
+        let p = |s: &str| parse_assert_directive(day(2026, 11, 8), "", s);
+        let summary = |s: &str| {
+            let ad = p(s).unwrap();
+            let interval = ad.period.map(|(i, _)| i);
+            (ad.quantifier, interval, ad.query_text)
+        };
+        let is = |q, i, t: &str| (q, i, t.to_string());
+        assert_eq!(
+            summary("assert none  expenses:petty amt:>+500  ; a comment\n"),
+            is(NoRows, None, "expenses:petty amt:>+500")
+        );
+        assert_eq!(summary("assert some\n"), is(SomeRows, None, ""));
+        assert_eq!(summary("assert some ; a comment\n"), is(SomeRows, None, ""));
+        assert_eq!(
+            summary("assert none  type:A balance:<0\n"),
+            is(NoRows, None, "type:A balance:<0")
+        );
+        assert_eq!(
+            summary("assert none  desc:'a  b'\n"),
+            is(NoRows, None, "desc:'a  b'")
+        );
+        assert_eq!(
+            summary("assert none daily  type:A balance:<0\n"),
+            is(NoRows, Some(Interval::Days(1)), "type:A balance:<0")
+        );
+        assert_eq!(
+            summary("assert some in 2025  income:salary\n"),
+            is(SomeRows, Some(Interval::NoInterval), "income:salary")
+        );
+        assert_eq!(
+            summary("assert some monthly\n"),
+            is(SomeRows, Some(Interval::Months(1)), "")
+        );
+        assert_eq!(
+            summary("assert some monthly  ; a comment\n"),
+            is(SomeRows, Some(Interval::Months(1)), "")
+        );
+        assert_eq!(
+            summary("assert none  balance\n"),
+            is(NoRows, None, "balance")
+        );
+        // skip lines, and the lines as written
+        let ad =
+            p("assert none daily  a  ; c\n  ; more\n  skip 2026-02  ; why\n  skip 2026-03-04\n");
+        let ad = ad.unwrap();
+        assert_eq!(ad.period_text, "daily");
+        assert_eq!(ad.skips.len(), 2);
+        assert!(ad.skips[0].contains(day(2026, 2, 28)) && !ad.skips[0].contains(day(2026, 3, 1)));
+        assert_eq!(
+            ad.source_text,
+            "assert none daily  a  ; c\nskip 2026-02  ; why\nskip 2026-03-04"
+        );
+        let fails = |s: &str, with: &str| {
+            let e = p(s).unwrap_err();
+            assert!(e.contains(with), "{e}");
+        };
+        fails(
+            "assert never  expenses\n",
+            "should be followed by none or some",
+        );
+        fails("assert none dialy  expenses\n", "as a period expression");
+        fails(
+            "assert some desc:'opening balances'\n",
+            "as a period expression",
+        );
+        fails(
+            "assert none daily type:A\n",
+            "terminate the period expression with a double space",
+        );
+        fails("assert none  amt:>x\n", "");
+        fails(
+            "assert none monthly  expr:'a or change:>0'\n",
+            "can only be combined",
+        );
+        fails("assert none  a\n  skip 2026\n", "skip is only allowed");
+        fails(
+            "assert none daily  a\n  skip monthly\n",
+            "can't have a report interval",
+        );
+        fails(
+            "assert none daily  a\n  note\n",
+            "should be a skip subdirective",
+        );
     }
 
     #[cfg_attr(test, test)]

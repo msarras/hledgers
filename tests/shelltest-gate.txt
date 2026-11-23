@@ -72,6 +72,7 @@ csv.test
 descriptions.test
 errors/accounts.test
 errors/ambiguousalias.test
+errors/assert.test
 errors/assertions.test
 errors/autobalanced.test
 errors/balanced.test
@@ -144,7 +145,7 @@ journal/commodity-tags.test
 journal/costs.test
 journal/dates.test
 journal/directive-account.test
-journal/directive-assert.test:2,4-5,7,12,20,25,34,56
+journal/directive-assert.test:1-31,34,37-54,56-57
 journal/directive-commodity.test
 journal/directive-decimal-mark.test
 journal/directive-default-commodity.test
@@ -194,7 +195,7 @@ print/csv.test
 print/date2.test
 print/explicit.test
 print/export-ledger.test
-print/export.test:2-8
+print/export.test
 print/long-account-name.test
 print/print-style.test
 print/print.test

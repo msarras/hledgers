@@ -1245,6 +1245,67 @@ impl Query {
         }
     }
 
+    /// This posting query decided as far as a posting's account names
+    /// decide it: its account, and its original account, from before
+    /// aliases or pivoting, if that differs (postingQueryForAccount). The
+    /// account terms (`acct:`, `type:`, `depth:`) are decided as
+    /// [`matches_posting_extra`](Query::matches_posting_extra) would decide
+    /// them, and simplified away; the rest is kept. So the result matches
+    /// a posting with these account names exactly when the query does,
+    /// which lets the account terms be tested once per account rather
+    /// than once per posting, as checking assert rules does.
+    pub fn for_account(
+        &self,
+        types: &dyn Fn(&str) -> Option<AccountType>,
+        a: &str,
+        original: Option<&str>,
+    ) -> Query {
+        let go = |q: &Query| q.for_account(types, a, original);
+        let either = |f: &dyn Fn(&str) -> bool| f(a) || original.is_some_and(f);
+        let decided = |b: bool| if b { Query::Any } else { Query::None };
+        // the parts of an And or Or, without those that leave it as it
+        // is; none if one of them decides it
+        let parts = |qs: &[Query], neutral: Query, deciding: Query| {
+            let mut parts = Vec::new();
+            for q in qs.iter().map(go) {
+                if q == deciding {
+                    return None;
+                }
+                if q != neutral {
+                    parts.push(q);
+                }
+            }
+            Some(parts)
+        };
+        let one_or = |mut parts: Vec<Query>, neutral: Query, many: fn(Vec<Query>) -> Query| {
+            match parts.len() {
+                0 => neutral,
+                1 => parts.remove(0),
+                _ => many(parts),
+            }
+        };
+        match self {
+            Query::Not(q) if q.is_row_term_or_negated() => Query::Any,
+            Query::Not(q) => match go(q) {
+                Query::Any => Query::None,
+                Query::None => Query::Any,
+                q => Query::Not(Box::new(q)),
+            },
+            Query::And(qs) => match parts(qs, Query::Any, Query::None) {
+                Some(parts) => one_or(parts, Query::Any, Query::And),
+                None => Query::None,
+            },
+            Query::Or(qs) => match parts(qs, Query::None, Query::Any) {
+                Some(parts) => one_or(parts, Query::None, Query::Or),
+                None => Query::Any,
+            },
+            Query::Acct(r) => decided(either(&|n| r.is_match(n))),
+            Query::Type(ts) => decided(either(&|n| types(n).is_some_and(|t| is_one_of(t, ts)))),
+            q @ (Query::Depth(_) | Query::DepthAcct(..)) => decided(q.matches_account(a)),
+            q => q.clone(),
+        }
+    }
+
     /// Whether the query matches this transaction (matchesTransaction):
     /// posting terms match if they match any posting.
     pub fn matches_transaction(&self, t: &Transaction) -> bool {
@@ -2232,6 +2293,74 @@ pub(crate) mod tests {
             &posting("expenses:food")
         ));
         assert!(!matches(&anycash, &posting("expenses:food")));
+    }
+
+    // postingQueryForAccount's rule: the query decided for a posting's
+    // account names matches that posting exactly when the query does.
+    #[cfg_attr(test, test)]
+    pub(crate) fn deciding_account_terms() {
+        let types = |a: &str| match a.split(':').next() {
+            Some("assets") => Some(AccountType::Asset),
+            Some("expenses") => Some(AccountType::Expense),
+            _ => None,
+        };
+        let not = |q: Query| Query::Not(Box::new(q));
+        let amt = || Query::Amt(OrdPlus::Gt, Decimal::ZERO, None);
+        let queries = [
+            Query::Any,
+            Query::None,
+            acct("assets"),
+            not(acct("bank")),
+            Query::Type(vec![AccountType::Asset]),
+            not(Query::Type(vec![AccountType::Expense])),
+            Query::Depth(1),
+            Query::DepthAcct(cs("bank"), 1),
+            amt(),
+            Query::And(vec![acct("assets"), amt()]),
+            Query::And(vec![acct("food"), not(amt()), Query::Depth(2)]),
+            Query::Or(vec![acct("old"), amt()]),
+            Query::Or(vec![acct("zzz"), Query::Type(vec![AccountType::Expense])]),
+            not(Query::Or(vec![acct("bank"), not(amt())])),
+            Query::And(vec![]),
+            Query::Or(vec![]),
+            Query::AnyPosting(vec![acct("assets")]),
+            not(Query::Balance(OrdPlus::Lt, Decimal::ZERO, None)),
+        ];
+        let renamed = Posting {
+            original: Some(Box::new(posting("old:food"))),
+            amount: amount(-1),
+            ..posting("expenses:food")
+        };
+        let postings = [
+            Posting {
+                amount: amount(5),
+                ..posting("assets:bank:checking")
+            },
+            posting("expenses:food"),
+            posting("income"),
+            renamed,
+        ];
+        for q in &queries {
+            for p in &postings {
+                let r = PostingRef { t: None, p };
+                let original = p.original.as_ref().map(|o| &*o.account);
+                let decided = q.for_account(&types, &p.account, original);
+                assert_eq!(
+                    decided.matches_posting_extra(&types, r),
+                    q.matches_posting_extra(&types, r),
+                    "{q:?} for {}: {decided:?}",
+                    p.account
+                );
+            }
+        }
+        // account terms are decided, leaving nothing or the other terms
+        let q = Query::And(vec![acct("assets"), amt()]);
+        assert_eq!(q.for_account(&types, "assets:bank", None), amt());
+        assert_eq!(q.for_account(&types, "income", None), Query::None);
+        assert_eq!(
+            acct("old").for_account(&types, "new", Some("old")),
+            Query::Any
+        );
     }
 
     // tests_Query "matchesTransaction".
