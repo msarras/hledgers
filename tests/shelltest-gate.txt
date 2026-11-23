@@ -65,7 +65,7 @@ cli/query-args.test
 close.test
 codes.test
 commodities.test
-commodity-aliases.test:1-31,33-52
+commodity-aliases.test
 compound-charts.test
 csv-encoding.test
 csv.test:1-81,83-115,117-120

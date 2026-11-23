@@ -1127,7 +1127,7 @@ impl Balancer {
              but the calculated balance is:  {}\n\
              (difference: {difference})\n\
              To troubleshoot, check this account's running balance with assertions disabled, eg:\n\
-             hledger reg -E --ignore-assertions '{}'{}{}{} -e {lot_hint}\n",
+             hledger reg -E --ignore-assertions '{}{}'{} -e {}{lot_hint}\n",
             ba.pos,
             crate::text::chomp(&ex),
             if ba.inclusive {
@@ -1137,7 +1137,6 @@ impl Balancer {
             },
             pad(&asserted_s),
             pad(&actual_s),
-            p.date_in(Some(t)).add_days(1),
             regex_escape(account),
             if ba.inclusive { "" } else { "$" },
             if ba.total {
@@ -1145,6 +1144,7 @@ impl Balancer {
             } else {
                 format!(" cur:{}", quote_for_command_line(&regex_escape(commodity)))
             },
+            p.date_in(Some(t)).add_days(1),
         );
         Err(crate::text::chomp(&msg).to_string())
     }
