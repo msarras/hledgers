@@ -6,7 +6,7 @@
 0unittests.test
 account-aliases.test
 accounts-sorting.test
-accounts.test:1-23
+accounts.test
 activity.test
 add.test
 amount-rendering.test

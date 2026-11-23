@@ -12,6 +12,7 @@ use crate::account::{
 use crate::cli::args::{Arity, Flag, Mode};
 use crate::cli::io::lines_with_title;
 use crate::cli::opts::{CliOpts, Declarables, find_matched_by_argument, flat_flag, tree_flag};
+use crate::model::errors::posting_error_excerpt_by_index;
 use crate::model::{Journal, Posting, PostingRef, Tag};
 use crate::query::Query;
 use crate::reports::opts::AccountListMode;
@@ -48,7 +49,7 @@ pub static MODE: Mode = Mode {
             &["locations"],
             NONE,
             "",
-            "also show where accounts were declared",
+            "also show where accounts were declared, or first used",
         ),
         Flag::new(&["types"], NONE, "", "also show account types when known"),
         Flag::new(
@@ -192,7 +193,8 @@ pub fn accounts(opts: &CliOpts, j: &Journal) -> Result<String, String> {
         })
         .collect();
 
-    // 4. rendered, with the types, aliases and declaration places asked for
+    // 4. rendered, with the types, aliases and places of declaration or
+    // first use asked for
     let drop = ropts.drop;
     let names: Vec<String> = shown
         .iter()
@@ -208,6 +210,19 @@ pub fn accounts(opts: &CliOpts, j: &Journal) -> Result<String, String> {
         .collect();
     let width = names.iter().map(|n| n.chars().count()).max().unwrap_or(0);
     let directives = raw.bool("directives");
+    let locations = raw.bool("locations");
+    // the FILE:LINE of the first posting to each account
+    let mut first_uses: HashMap<&str, String> = HashMap::new();
+    if locations {
+        for t in &j.txns {
+            for (i, p) in t.postings.iter().enumerate() {
+                first_uses.entry(&p.account).or_insert_with(|| {
+                    let (f, l, _) = posting_error_excerpt_by_index(t, i, None);
+                    format!("{f}:{l}")
+                });
+            }
+        }
+    }
     let lines = shown.iter().zip(&names).map(|(a, name)| {
         let mut items = Vec::new();
         if raw.bool("types")
@@ -222,13 +237,16 @@ pub fn accounts(opts: &CliOpts, j: &Journal) -> Result<String, String> {
                 }
             }
         }
-        if raw.bool("locations") {
+        if locations {
             items.push(match j.declared_accounts.iter().find(|(d, _)| &**d == *a) {
                 Some((_, info)) => format!(
-                    "declared at {}, overall declaration order {}",
-                    info.pos, info.order
+                    "declared at {}:{}, overall declaration order {}",
+                    info.pos.file, info.pos.line, info.order
                 ),
-                None => "undeclared".to_string(),
+                None => match first_uses.get(a) {
+                    Some(place) => format!("undeclared, first used at {place}"),
+                    None => "undeclared".to_string(),
+                },
             });
         }
         let keyword = if directives { "account " } else { "" };
