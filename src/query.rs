@@ -7,13 +7,13 @@ use std::cell::RefCell;
 
 use crate::account::{AccountName, AccountType, DepthSpec, account_name_level};
 use crate::amount::render::{AmountFormat, show_amount_b, show_mixed_amount_one_line};
-use crate::amount::{Amount, MixedAmount};
+use crate::amount::{Amount, MixedAmount, simple_commodity_symbol};
 use crate::dates::{DateSpan, Day, Interval, parse_period_expr, spans_intersect, spans_union};
 use crate::decimal::Decimal;
 use crate::model::{PostingRef, PriceDirective, Status, Tag, Transaction};
 use crate::parse::{Alts, PResult, Parser, choice_try, is_non_newline_space, or};
 use crate::regex::{Regexp, to_regex, to_regex_ci};
-use crate::text::{show_string, strip, strip_quotes};
+use crate::text::{is_space, show_string, strip, strip_quotes};
 
 /// Criteria to match postings, transactions, accounts and more against
 /// (Query).
@@ -45,8 +45,9 @@ pub enum Query {
     DepthAcct(Regexp, usize),
     /// Postings that are real, or not.
     Real(bool),
-    /// Amounts whose quantity compares so with this number.
-    Amt(OrdPlus, Decimal),
+    /// Amounts whose quantity compares so with this number; with a
+    /// commodity symbol, just the amounts in that commodity.
+    Amt(OrdPlus, Decimal, Option<String>),
     /// Commodity symbols this regex matches all of.
     Cur(Regexp),
     /// Any visible text this regex matches part of, or a date in the span,
@@ -289,8 +290,8 @@ pub fn parse_query_term(today: Day, s: &str) -> Result<(Query, Vec<QueryOpt>), S
         return query(Query::Real(b == "1" || b.is_empty()));
     }
     if let Some(a) = prefixed("amt:") {
-        let (ord, q) = parse_amount_query_term(a)?;
-        return query(Query::Amt(ord, q));
+        let (ord, q, symbol) = parse_amount_query_arg("amt", a)?;
+        return query(Query::Amt(ord, q, symbol));
     }
     if let Some(d) = prefixed("depth:") {
         let DepthSpec { flat, regexps } = parse_depth_spec(d)?;
@@ -563,6 +564,61 @@ pub fn parse_amount_query_term(arg: &str) -> Result<(OrdPlus, Decimal), String> 
     Err(format!(
         "could not parse as a comparison operator followed by an optionally-signed number: {arg}"
     ))
+}
+
+/// The argument of an `amt:` term: a comparison and a number as
+/// [`parse_amount_query_term`] reads them, with an optional commodity
+/// symbol, quoted if it needs to be, before or after the number and its
+/// sign, as in `>$100`, `>-$100`, `>100 EUR` or `>"AAPL 2026" 5`
+/// (parseAmountQueryArg). The error names the kind of term.
+pub fn parse_amount_query_arg(
+    kind: &str,
+    arg: &str,
+) -> Result<(OrdPlus, Decimal, Option<String>), String> {
+    // a leading sign if any, and the rest without leading spaces
+    fn take_sign(t: &str) -> (&str, &str) {
+        match t.chars().next() {
+            Some('+' | '-') => (&t[..1], t[1..].trim_start_matches(is_space)),
+            _ => ("", t),
+        }
+    }
+    // a leading commodity symbol if any, and the rest without leading spaces
+    fn take_symbol(t: &str) -> (Option<&str>, &str) {
+        if let Some((symbol, rest)) = t.strip_prefix('"').and_then(|t| t.split_once('"'))
+            && !symbol.is_empty()
+        {
+            return (Some(symbol), rest.trim_start_matches(is_space));
+        }
+        match simple_commodity_symbol(t, false) {
+            "" => (None, t),
+            symbol => (Some(symbol), t[symbol.len()..].trim_start_matches(is_space)),
+        }
+    }
+    let parsed = || {
+        let t = strip(arg);
+        let rest = t.trim_start_matches(['<', '>', '=']);
+        let op = &t[..t.len() - rest.len()];
+        let (sign1, rest) = take_sign(rest.trim_start_matches(is_space));
+        let (symbol1, rest) = take_symbol(rest);
+        let (sign2, rest) = take_sign(rest);
+        let after = rest.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
+        let number = &rest[..rest.len() - after.len()];
+        let (symbol2, rest) = take_symbol(after.trim_start_matches(is_space));
+        if !rest.is_empty() || !(sign1.is_empty() || sign2.is_empty()) {
+            return None;
+        }
+        if symbol1.is_some() && symbol2.is_some() {
+            return None;
+        }
+        let (ord, q) = parse_amount_query_term(&format!("{op}{sign1}{sign2}{number}")).ok()?;
+        Some((ord, q, symbol1.or(symbol2).map(str::to_string)))
+    };
+    parsed().ok_or_else(|| {
+        format!(
+            "could not parse \"{kind}:{arg}\": expected a comparison operator followed by an \
+             optionally-signed number, with an optional commodity symbol"
+        )
+    })
 }
 
 /// A number as Haskell's `readMay` reads a Decimal, white space around it
@@ -957,7 +1013,9 @@ impl Query {
             Query::Or(qs) => qs.iter().any(|q| q.matches_amount(a)),
             Query::And(qs) | Query::AnyPosting(qs) => qs.iter().all(|q| q.matches_amount(a)),
             Query::AllPostings(qs) => all1(qs, |q| q.matches_amount(a)),
-            Query::Amt(ord, n) => compare_amount(*ord, n, a),
+            Query::Amt(ord, n, symbol) => {
+                symbol.as_ref().is_none_or(|s| **s == *a.commodity) && compare_amount(*ord, n, a)
+            }
             Query::Cur(r) => r.is_match(&a.commodity),
             _ => true,
         }
@@ -1768,10 +1826,13 @@ pub(crate) mod tests {
             term("tag:a=some value"),
             just(Query::Tag(ci("a"), Some(ci("some value"))))
         );
-        assert_eq!(term("amt:<0"), just(Query::Amt(OrdPlus::Lt, Decimal::ZERO)));
+        assert_eq!(
+            term("amt:<0"),
+            just(Query::Amt(OrdPlus::Lt, Decimal::ZERO, None))
+        );
         assert_eq!(
             term("amt:>10000.10"),
-            just(Query::Amt(OrdPlus::AbsGt, "10000.1".parse().unwrap()))
+            just(Query::Amt(OrdPlus::AbsGt, "10000.1".parse().unwrap(), None))
         );
     }
 
@@ -1791,6 +1852,33 @@ pub(crate) mod tests {
         assert_eq!(p("-0.23"), Ok((Eq, d("-0.23"))));
         assert!(p("-0,23").is_err());
         assert!(p("=.23").is_err());
+        // tests_Query "parseAmountQueryArg"
+        let a = |s: &str| parse_amount_query_arg("amt", s);
+        let sym = |s: &str| Some(s.to_string());
+        assert_eq!(a(">100"), Ok((AbsGt, d("100"), None)));
+        assert_eq!(a("<0"), Ok((Lt, d("0"), None)));
+        assert_eq!(a("0"), Ok((AbsEq, d("0"), None)));
+        assert_eq!(a(">=+100"), Ok((GtEq, d("100"), None)));
+        assert_eq!(a("<-100"), Ok((Lt, d("-100"), None)));
+        assert_eq!(a(">$100"), Ok((AbsGt, d("100"), sym("$"))));
+        assert_eq!(a(">-$100"), Ok((Gt, d("-100"), sym("$"))));
+        assert_eq!(a(">$-100"), Ok((Gt, d("-100"), sym("$"))));
+        assert_eq!(a("> 100 EUR"), Ok((AbsGt, d("100"), sym("EUR"))));
+        assert_eq!(a(">100EUR"), Ok((AbsGt, d("100"), sym("EUR"))));
+        assert_eq!(a("<EUR 100.5"), Ok((AbsLt, d("100.5"), sym("EUR"))));
+        assert_eq!(a("=\"A B\" -5"), Ok((Eq, d("-5"), sym("A B"))));
+        assert_eq!(a("5 \"A B\""), Ok((AbsEq, d("5"), sym("A B"))));
+        // a symbol with a dot is one symbol, as in a journal
+        assert_eq!(a(">VEQT.TO 5"), Ok((AbsGt, d("5"), sym("VEQT.TO"))));
+        assert_eq!(a(">$0.5"), Ok((AbsGt, d("0.5"), sym("$"))));
+        for bad in ["", ">$", ">-$-100", ">1,000", ">\"\" 5", "$5 EUR"] {
+            assert!(a(bad).is_err(), "{bad}");
+        }
+        assert_eq!(
+            a(">1,000").unwrap_err(),
+            "could not parse \"amt:>1,000\": expected a comparison operator followed by an \
+             optionally-signed number, with an optional commodity symbol"
+        );
     }
 
     // tests_Query "queryStartDate" and "queryEndDate".
@@ -1990,24 +2078,24 @@ pub(crate) mod tests {
         };
         let exprq = Query::And(vec![
             Query::Acct(cs("cash")),
-            Query::Amt(OrdPlus::Gt, Decimal::ZERO),
+            Query::Amt(OrdPlus::Gt, Decimal::ZERO, None),
         ]);
         assert!(exprq.matches_transaction(&with(vec![paid("cash", 1)])));
         assert!(exprq.matches_transaction(&with(vec![posting("cash"), paid("food", 1)])));
         let anyq = Query::AnyPosting(vec![
             Query::Acct(cs("cash")),
-            Query::Amt(OrdPlus::Gt, Decimal::ZERO),
+            Query::Amt(OrdPlus::Gt, Decimal::ZERO, None),
         ]);
         assert!(anyq.matches_transaction(&with(vec![paid("cash", 1)])));
         assert!(!anyq.matches_transaction(&with(vec![posting("cash"), paid("food", 1)])));
         assert!(
-            Query::AllPostings(vec![Query::Amt(OrdPlus::Eq, Decimal::ZERO)])
+            Query::AllPostings(vec![Query::Amt(OrdPlus::Eq, Decimal::ZERO, None)])
                 .matches_transaction(&with(vec![posting("cash"), posting("food")]))
         );
         assert!(
             !Query::AllPostings(vec![
                 Query::Acct(cs("cash")),
-                Query::Amt(OrdPlus::Eq, Decimal::ZERO)
+                Query::Amt(OrdPlus::Eq, Decimal::ZERO, None)
             ])
             .matches_transaction(&with(vec![posting("cash"), posting("food")]))
         );
