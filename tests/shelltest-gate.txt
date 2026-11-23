@@ -179,7 +179,7 @@ ledger-compat/hledger-unsupported.test
 notes.test
 payees.test
 pivot.test
-prices.test:1-13
+prices.test
 print/beancount.test
 print/csv.test
 print/date2.test

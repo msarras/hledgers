@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 
 use crate::account::{AccountName, AccountType, DepthSpec, account_name_level};
-use crate::amount::render::show_mixed_amount_one_line;
+use crate::amount::render::{AmountFormat, show_amount_b, show_mixed_amount_one_line};
 use crate::amount::{Amount, MixedAmount};
 use crate::dates::{DateSpan, Day, Interval, parse_period_expr, spans_intersect, spans_union};
 use crate::decimal::Decimal;
@@ -1201,6 +1201,14 @@ impl Query {
             q @ Query::Amt(..) => q.matches_amount(&p.amount),
             q @ Query::Cur(_) => q.matches_commodity(&p.commodity),
             Query::Date(span) => span.contains(p.date),
+            // A find: query matches by the declaration's date, if the
+            // pattern is a period, or its commodity symbol or price as
+            // displayed (findMatchesPriceDirective).
+            Query::Find(r, span) => {
+                span.as_ref().is_some_and(|s| s.contains(p.date))
+                    || r.is_match(&p.commodity)
+                    || r.is_match(&show_amount_b(&AmountFormat::FULL_ZERO, &p.amount).s)
+            }
             _ => true,
         }
     }
