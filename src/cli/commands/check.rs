@@ -5,7 +5,9 @@
 use crate::cli::args::Mode;
 use crate::cli::opts::CliOpts;
 use crate::model::Journal;
+use crate::read::asserts::journal_check_assert_rules;
 use crate::read::checks;
+use crate::read::journal::parse_assert_directive;
 use crate::text::words_quoted;
 
 pub static MODE: Mode = Mode {
@@ -44,21 +46,48 @@ fn parse_check(s: &str) -> Option<usize> {
     CHECKS.iter().position(|c| c.starts_with(&capitalised))
 }
 
-/// Whether an argument names a check (checkmode's checkArg), which the
-/// argument parser asks of each, so that an unknown one is an error of the
-/// parse, before the journal is read and can hide it with its own errors.
-pub fn is_check_arg(a: &str) -> bool {
-    let name = words_quoted(a).and_then(|ws| ws.into_iter().next());
-    name.as_deref().and_then(parse_check).is_some()
+/// Whether a check argument is an assert rule, like an assert directive:
+/// `assert` followed by more words (isAssertRule). A plain `assert`
+/// abbreviates, and selects, the assertions check.
+fn is_assert_rule(a: &str) -> bool {
+    let mut words = a.split_whitespace();
+    words.next() == Some("assert") && words.next().is_some()
 }
 
-/// Run the check command (check): the named checks, in their order. The
-/// basic checks, and balanced (which forbids inferring costs), were done
-/// when the journal was read.
+/// What is wrong with a check argument, if it neither names a check nor
+/// is an assert rule (checkmode's checkArg). The argument parser asks this
+/// of each, so that an unknown one is an error of the parse, before the
+/// journal is read and can hide it with its own errors. An assert rule is
+/// parsed later, by [`check`].
+pub fn check_arg_error(a: &str) -> Option<&'static str> {
+    let name = words_quoted(a).and_then(|ws| ws.into_iter().next());
+    if is_assert_rule(a) || name.as_deref().and_then(parse_check).is_some() {
+        None
+    } else if ["none", "some"].contains(&a.to_lowercase().as_str()) {
+        Some(
+            "unknown check name. To check an assert rule, quote it as one argument, \
+             eg 'assert none daily  type:A balance:<0'",
+        )
+    } else {
+        Some("unknown check name")
+    }
+}
+
+/// Run the check command (check): the named checks, in their order, then
+/// the assert rules given as arguments, on the whole journal (all the
+/// files read), even with -I. The basic checks, and balanced (which
+/// forbids inferring costs), were done when the journal was read.
 pub fn check(opts: &CliOpts, j: &Journal) -> Result<String, String> {
+    let today = opts.spec.today;
+    let (rules, names): (Vec<&str>, Vec<&str>) = opts.raw.args().partition(|a| is_assert_rule(a));
+    // the rules are parsed first, so that their syntax errors come before
+    // the other checks'
+    let rules = (rules.into_iter())
+        .map(|r| parse_assert_directive(today, "check argument", r))
+        .collect::<Result<Vec<_>, String>>()?;
     let mut checks = Vec::new();
     let mut unknown = Vec::new();
-    for a in opts.raw.args() {
+    for a in names {
         let name = words_quoted(a).and_then(|ws| ws.into_iter().next());
         match name.as_deref().and_then(parse_check) {
             Some(c) => checks.push(c),
@@ -83,5 +112,6 @@ pub fn check(opts: &CliOpts, j: &Journal) -> Result<String, String> {
             _ => {}
         }
     }
+    journal_check_assert_rules(today, j, &rules)?;
     Ok(String::new())
 }

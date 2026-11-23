@@ -145,7 +145,7 @@ journal/commodity-tags.test
 journal/costs.test
 journal/dates.test
 journal/directive-account.test
-journal/directive-assert.test:1-31,34,37-54,56-57
+journal/directive-assert.test:1-54,56-57
 journal/directive-commodity.test
 journal/directive-decimal-mark.test
 journal/directive-default-commodity.test
