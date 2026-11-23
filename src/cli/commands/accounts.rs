@@ -51,6 +51,12 @@ pub static MODE: Mode = Mode {
             "also show where accounts were declared",
         ),
         Flag::new(&["types"], NONE, "", "also show account types when known"),
+        Flag::new(
+            &["show-aliases"],
+            NONE,
+            "",
+            "also show account aliases declared with alias: tags",
+        ),
         flat_flag(false),
         tree_flag(false),
         Flag::new(
@@ -79,10 +85,26 @@ pub fn accounts(opts: &CliOpts, j: &Journal) -> Result<String, String> {
     let ropts = &opts.spec.opts;
     let query = &opts.spec.query;
     let tree = ropts.account_list_mode == AccountListMode::Tree;
+    let show_aliases = raw.bool("show-aliases");
+    // with --show-aliases, acct: terms also match the accounts' aliases
+    // (alias: tags)
+    let alias_name = crate::regex::to_regex_ci("^alias$")?;
+    let aliasq = |q: Query| {
+        if !show_aliases {
+            return q;
+        }
+        q.transform(&|q| match q {
+            Query::Acct(r) => Query::Or(vec![
+                Query::Acct(r.clone()),
+                Query::Tag(alias_name.clone(), Some(r)),
+            ]),
+            q => q,
+        })
+    };
     // a depth limit clips and excludes names later, not here
-    let nodepthq = query.clone().filter(|q| !q.is_depth());
+    let nodepthq = aliasq(query.clone().filter(|q| !q.is_depth()));
     // the acct: terms are applied again after clipping
-    let acctq = query.clone().filter(Query::is_acct);
+    let acctq = aliasq(query.clone().filter(Query::is_acct));
     let depth = query.clone().filter(Query::is_depth).depth();
     let types = |a: &str| j.account_type(a);
 
@@ -158,7 +180,16 @@ pub fn accounts(opts: &CliOpts, j: &Journal) -> Result<String, String> {
         .into_iter()
         .map(|a| clip_account_name(&depth, a))
         .filter(|a| !a.is_empty() && seen.insert(*a))
-        .filter(|a| tree || acctq.matches_account(a))
+        .filter(|a| {
+            if tree {
+                true
+            } else if show_aliases {
+                let tags = j.inherited_account_tags(a);
+                acctq.matches_account_extra(&types, &|_| &tags, a)
+            } else {
+                acctq.matches_account(a)
+            }
+        })
         .collect();
 
     // 4. rendered, with the types, aliases and declaration places asked for
@@ -184,7 +215,7 @@ pub fn accounts(opts: &CliOpts, j: &Journal) -> Result<String, String> {
         {
             items.push(format!("type: {t}"));
         }
-        if directives {
+        if directives || show_aliases {
             for (n, v) in j.declared_account_tags.get(*a).into_iter().flatten() {
                 if n.to_lowercase() == "alias" {
                     items.push(format!("alias: {v}"));
