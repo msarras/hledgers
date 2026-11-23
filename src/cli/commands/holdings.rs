@@ -669,13 +669,21 @@ fn flat_report(
                 }
             }
             let basis_cost = a.cost_basis.as_ref().and_then(|cb| cb.cost.as_deref());
+            // A posting with no transacted cost (a transfer between
+            // accounts, or an opening balance) is dated on its lot's
+            // acquisition date, so that an account receiving lots measures
+            // from when they were acquired, like its UGain and Age.
+            let acquired = a.cost_basis.as_ref().and_then(|cb| cb.date);
             let flow = match (&a.cost, basis_cost) {
-                (Some(_), _) => Some(a.to_cost()),
-                (None, Some(c)) => Some(c.clone().multiply(&a.quantity)),
+                (Some(_), _) => Some((r.date(), a.to_cost())),
+                (None, Some(c)) => Some((
+                    acquired.unwrap_or_else(|| r.date()),
+                    c.clone().multiply(&a.quantity),
+                )),
                 (None, None) => None,
             };
-            if let Some(f) = flow {
-                flows.entry(k.clone()).or_default().push((r.date(), -f));
+            if let Some((d, f)) = flow {
+                flows.entry(k.clone()).or_default().push((d, -f));
             }
             if disposal && a.cost.is_some() && basis_cost.is_some() {
                 let (basis, transacted) = (a.to_cost_basis(), a.to_cost());
