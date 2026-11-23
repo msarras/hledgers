@@ -1310,20 +1310,31 @@ fn find_matches_transaction(r: &Regexp, span: Option<&DateSpan>, t: &Transaction
         || t.postings.iter().any(|p| posting_find_texts_match(r, p))
 }
 
-/// Whether the regex matches part of a posting's visible texts: its
-/// account (and original account), comment, and amount on one line,
-/// rendered last as it costs the most (postingFindTexts).
+/// Whether the regex matches part of a posting's texts: its account (and
+/// original account), comment, the names and values of its tags (the hidden
+/// ones, and those inherited from account declarations, among them), and
+/// amount on one line, rendered last as it costs the most (postingFindTexts).
 fn posting_find_texts_match(r: &Regexp, p: &crate::model::Posting) -> bool {
     r.is_match(&p.account)
         || p.original.as_ref().is_some_and(|o| r.is_match(&o.account))
         || r.is_match(&p.comment)
+        || tag_texts_match(r, &p.tags)
         || r.is_match(&show_mixed_amount_one_line(&p.amount))
 }
 
 /// Whether the regex matches part of a transaction's description, code or
-/// comment (transactionFindTexts).
+/// comment, or of the name or value of one of its tags
+/// (transactionFindTexts).
 fn transaction_find_texts_match(r: &Regexp, t: &Transaction) -> bool {
-    r.is_match(&t.description) || r.is_match(&t.code) || r.is_match(&t.comment)
+    r.is_match(&t.description)
+        || r.is_match(&t.code)
+        || r.is_match(&t.comment)
+        || tag_texts_match(r, &t.tags)
+}
+
+/// Whether the regex matches part of the name or value of one of these tags.
+fn tag_texts_match(r: &Regexp, tags: &[Tag]) -> bool {
+    tags.iter().any(|(n, v)| r.is_match(n) || r.is_match(v))
 }
 
 /// Whether the regexes match part of the name, and of the value if given,
