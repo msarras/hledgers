@@ -305,7 +305,12 @@ fn find_recent_assertion_error(ps: &[(&Transaction, &Posting)]) -> Option<String
 
 /// Each file's transactions are in date order (journalCheckOrdereddates).
 pub fn journal_check_ordereddates(j: &Journal) -> Result<(), String> {
-    for ts in j.txns.chunk_by(|a, b| a.file() == b.file()) {
+    // Forecast transactions are not checked: they are generated, not written
+    // in the file, and come after the others, in rule order.
+    let written: Vec<&Transaction> = (j.txns.iter())
+        .filter(|t| !t.has_tag(GENERATED_TRANSACTION_TAG))
+        .collect();
+    for ts in written.chunk_by(|a, b| a.file() == b.file()) {
         let Some(i) = ts.windows(2).position(|w| w[0].date > w[1].date) else {
             continue;
         };

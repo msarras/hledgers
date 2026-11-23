@@ -49,7 +49,7 @@ check-accounts.test:1-8
 check-balanced.test
 check-commodities.test
 check-lots.test
-check-ordereddates.test:1-5
+check-ordereddates.test
 check-payees.test
 check-tags.test
 check-uniqueleafnames.test
