@@ -244,6 +244,9 @@ struct Flat {
     /// The first error from price lookups, raised after the report.
     error: RefCell<Option<String>>,
     portfolio_value: Option<Vec<Amount>>,
+    /// The total value of all the priced holdings, which Weight is
+    /// relative to (wholevalue).
+    whole_value: Vec<Amount>,
 }
 
 /// Index values under their lot subaccount and each of its parents
@@ -350,6 +353,13 @@ impl Flat {
         ))
     }
 
+    /// The total value of those lots that have a market price, per value
+    /// commodity (pricedValue).
+    fn priced_value(&self, lots: &[&Lot]) -> Vec<Amount> {
+        let values = lots.iter().filter_map(|l| self.lot_valuation(l));
+        sum_amounts(values.map(|(_, v)| v).collect())
+    }
+
     fn value_under(&self, acct: &str) -> Option<Vec<Amount>> {
         self.lots_valuation(&self.lots_under(acct)).map(|(_, v)| v)
     }
@@ -448,9 +458,12 @@ impl Flat {
         self.xirr_pct(&cf)
     }
 
-    /// A value's percent of the portfolio's value (weightPct).
+    /// A value's percent of the priced holdings' value, when both are in
+    /// one same commodity (weightPct). Holdings with no market price have
+    /// no Weight and are not counted, so the others' are a little
+    /// overstated.
     fn weight_pct(&self, val: &[Amount]) -> Option<Decimal> {
-        let [t] = self.portfolio_value.as_deref()? else {
+        let [t] = self.whole_value.as_slice() else {
             return None;
         };
         let [v] = val else { return None };
@@ -513,7 +526,7 @@ impl Flat {
                 _ => None,
             },
             cost: sum_amounts(costs.clone()),
-            weight: value.as_ref().and_then(|v| self.weight_pct(v)),
+            weight: self.weight_pct(&self.priced_value(&lots)),
             ugain_pct: Self::gain_pct(gains.as_deref().unwrap_or(&[]), costs),
             ugain: gains,
             rgain: sum_amounts(rgains),
@@ -751,6 +764,7 @@ fn flat_report(
         rgains,
         error: RefCell::new(None),
         portfolio_value: None,
+        whole_value: Vec::new(),
     };
     // the rows of a historical, single-period balance report without
     // valuation, on the journal with lot detail with --lots
@@ -786,6 +800,8 @@ fn flat_report(
     flat.own_lots = own_ix(&lot_bases, &cands);
     flat.own_flows = own_ix(&flat.flows, &cands);
     flat.own_rgains = own_ix(&flat.rgains, &cands);
+    let owned: Vec<&Lot> = flat.own_lots.values().flatten().map(|(_, l)| l).collect();
+    flat.whole_value = flat.priced_value(&owned);
     let rows: Vec<crate::reports::periodic::DisplayName> = candidates
         .into_iter()
         .filter(|n| {
@@ -920,10 +936,10 @@ fn grand_totals(flat: &Flat, top_rows: &[AccountName]) -> Totals {
         },
         cost: MixedAmount::from_amounts(costs.clone()).amounts(),
         value: flat.portfolio_value.clone(),
-        weight: flat
-            .portfolio_value
-            .as_ref()
-            .and_then(|v| flat.weight_pct(v)),
+        weight: {
+            let lots: Vec<&Lot> = top_rows.iter().flat_map(|r| flat.lots_under(r)).collect();
+            flat.weight_pct(&flat.priced_value(&lots))
+        },
         ugain_pct: Flat::gain_pct(gains.as_deref().unwrap_or(&[]), costs),
         ugain: gains,
         rgain: if rgains.is_empty() {

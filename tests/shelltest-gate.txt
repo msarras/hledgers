@@ -118,7 +118,7 @@ forecast.test
 get.test
 help.test
 holdings-charts.test:3-6
-holdings.test:1-29,31,33,35-43,45-51,53-57,61-63,86-88
+holdings.test:1-29,31,33,35-43,45-51,53-57,61-63,71-72,86-88
 i18n.test
 i18n/unicode-account-matching.test
 i18n/unicode-balance.test
