@@ -853,8 +853,11 @@ fn expr_error(c: &Cursor, (start, end): (usize, usize), msg: &str) -> ParseError
 }
 
 /// A cost: `@ UNITAMT`, `@@ TOTALAMT`, or the same with the `@` or `@@` in
-/// parentheses, which are ignored (costp). A total cost gets the sign of the
-/// amount it is the cost of.
+/// parentheses, which are ignored (costp). The amount can be an amount
+/// expression; one calculated with `*` or `/` is kept exact, not rounded as
+/// a posting's amount is, so that (1 / 1.14 EUR) works as a rate, and shows
+/// all its decimal places, or 8 of a repeating decimal's, or more if more
+/// were written. A total cost gets the sign of the amount it is the cost of.
 pub fn costp(c: &mut Cursor, ctx: &AmountCtx, base: &Amount) -> PResult<AmountCost> {
     let parenthesised = c.eat('(');
     if !c.eat('@') {
@@ -865,7 +868,13 @@ pub fn costp(c: &mut Cursor, ctx: &AmountCtx, base: &Amount) -> PResult<AmountCo
         return Err(c.unexpected(&[Item::tokens(")")]));
     }
     c.skip_spaces();
-    let mut cost = simple_amountp(c, ctx, AmountKind::Ordinary, None)?;
+    let mut cost = amount_exprp(c, ctx, AmountKind::Ordinary)?;
+    let written = cost.display_precision();
+    if cost.internal_precision() > written {
+        cost = cost
+            .with_full_precision_up_to(None)
+            .with_precision_min(written);
+    }
     Ok(if total {
         let sign = Decimal::from_i64(if base.quantity.is_negative() { -1 } else { 1 });
         cost.quantity = &sign * &cost.quantity;

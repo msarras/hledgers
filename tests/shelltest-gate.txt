@@ -68,7 +68,7 @@ commodities.test
 commodity-aliases.test
 compound-charts.test
 csv-encoding.test
-csv.test:1-81,83-115,117-121
+csv.test:1-81,83-121
 descriptions.test
 errors/accounts.test
 errors/ambiguousalias.test
@@ -124,7 +124,7 @@ import/rulesdir.test
 incomestatement.test
 journal/account-display-order/account-display-order.test
 journal/account-types.test
-journal/amount-expressions.test:1-37
+journal/amount-expressions.test
 journal/amounts-and-commodities.test
 journal/anon.test
 journal/assertions.test
