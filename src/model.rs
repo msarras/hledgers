@@ -286,6 +286,30 @@ impl Posting {
         }
     }
 
+    /// Without a hidden tag, and without the visible form that
+    /// `add_hidden_and_maybe_visible_tag` may have added: in the tags, and in
+    /// the comment, where it is written `NAME: VALUE`, after a comma if
+    /// other content comes first (postingRemoveHiddenAndVisibleTag).
+    pub fn remove_hidden_and_visible_tag(&mut self, hidden: &str) {
+        let visible = &hidden[1..];
+        let value = (self.tags.iter())
+            .find(|(n, _)| n == visible)
+            .map(|(_, v)| v.clone());
+        self.tags.retain(|(n, _)| n != hidden && n != visible);
+        let Some(value) = value else { return };
+        let tag = format!("{visible}: {value}");
+        let after_comma = self.comment.replace(&format!(", {tag}"), "");
+        self.comment = if after_comma != self.comment {
+            after_comma
+        } else {
+            (self.comment.lines())
+                .map(|l| l.replace(&tag, ""))
+                .map(|l| l.strip_prefix(", ").map(str::to_string).unwrap_or(l))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+    }
+
     /// With amounts and balance assertion amounts negated (postingNegate).
     pub fn negate(&mut self) {
         self.amount = -std::mem::take(&mut self.amount);

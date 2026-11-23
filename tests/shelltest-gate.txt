@@ -152,7 +152,7 @@ journal/lots-acquire.test
 journal/lots-clopen.test
 journal/lots-display-mode.test
 journal/lots-dispose-entries.test
-journal/lots-dispose.test:1-80,82-83
+journal/lots-dispose.test
 journal/lots-errors.test
 journal/lots-methods.test
 journal/lots-none.test

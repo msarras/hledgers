@@ -930,7 +930,7 @@ fn merge_lot_splits(ps: Vec<Posting>) -> Vec<Posting> {
             .flat_map(|q| q.amount.amounts_raw())
             .filter_map(|a| a.cost_basis.as_deref().cloned())
             .collect();
-        p.tags.retain(|(n, _)| n != LOTSPLIT_POSTING_TAG);
+        p.remove_hidden_and_visible_tag(LOTSPLIT_POSTING_TAG);
         p.amount = if run.is_empty() || cbs.is_empty() {
             merged
         } else {
