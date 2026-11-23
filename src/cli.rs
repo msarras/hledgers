@@ -516,13 +516,16 @@ pub fn journal_command(name: &str) -> Option<(JournalCommand, bool)> {
     Some(run)
 }
 
-/// Write a command's output, through a pager if it may be paged.
+/// Write a command's output, through a pager if it may be paged, and then
+/// the warnings the command held for after it.
 pub fn write_command_output(opts: &CliOpts, paged: bool, out: &str) -> Result<(), String> {
     if paged {
-        io::write_output_paged(opts, out)
+        io::write_output_paged(opts, out)?;
     } else {
-        io::write_output(opts, out)
+        io::write_output(opts, out)?;
     }
+    crate::console::warn_held(&opts.input.prog_args);
+    Ok(())
 }
 
 /// The journal the options say to read, read and transformed for the

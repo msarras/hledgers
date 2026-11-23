@@ -92,6 +92,22 @@ pub fn warn(args: &[String], msg: &str) {
     eprintln!("{text}");
 }
 
+/// Warnings held until the command's output has been written.
+static AFTER_OUTPUT: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Hold a warning until the command's output has been written: upstream
+/// prints some after their report.
+pub fn warn_after_output(msg: String) {
+    AFTER_OUTPUT.lock().expect("not poisoned").push(msg);
+}
+
+/// Print the warnings held for after the output.
+pub fn warn_held(args: &[String]) {
+    for msg in std::mem::take(&mut *AFTER_OUTPUT.lock().expect("not poisoned")) {
+        warn(args, &msg);
+    }
+}
+
 /// Whether to colour stderr: yes if --color says so, otherwise if it is a
 /// terminal supporting colour and NO_COLOR is not set (useColorOnStderr).
 pub fn use_color_on_stderr(color_option: Option<&str>) -> bool {

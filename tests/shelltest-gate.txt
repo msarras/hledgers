@@ -109,7 +109,7 @@ forecast.test
 get.test
 help.test
 holdings-charts.test:3-6
-holdings.test:1-29,31,33,35-43,45-51,53-57,63,86-87
+holdings.test:1-29,31,33,35-43,45-51,53-57,61-63,86-87
 i18n.test
 i18n/unicode-account-matching.test
 i18n/unicode-balance.test
@@ -211,7 +211,7 @@ register/title.test
 register/unordered-dates.test
 related.test
 rewrite.test
-roi.test:1-38,40-43
+roi.test
 rules/dotted-symbols.test
 rules/error-sweep.test
 rules/get-prices.test

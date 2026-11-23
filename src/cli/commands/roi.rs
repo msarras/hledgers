@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::amount::render::{AmountFormat, show_amount, show_mixed_amount_b};
 use crate::amount::{Amount, CommodityStyles, MixedAmount, Rounding, Sym, styles_with_rounding};
 use crate::cli::args::{Arity, Flag, Mode};
-use crate::cli::io::{warn_if_large_multi_period_report, with_title, write_output};
+use crate::cli::io::{warn_if_large_multi_period_report, with_title};
 use crate::cli::opts::CliOpts;
 use crate::console::usage_error;
 use crate::dates::{Day, Period};
@@ -213,35 +213,26 @@ pub fn roi(opts: &CliOpts, j: &Journal) -> Result<String, String> {
         .periods()
         .map(|(b, e)| (b, e.add_days(1)))
         .collect();
+    // a rate of return that can not be computed shows as "error" in its
+    // cell; the reasons are given after the report
     let mut details = String::new();
     let mut rows = Vec::new();
-    for &(b, e) in &spans {
-        let (d, row) = r.process_span(opts, b, e)?;
-        details.push_str(&d);
-        rows.push(row);
-    }
+    let mut errors = Vec::new();
     let single = spans.len() == 1;
-    if !single {
+    let total = if single {
+        None
+    } else {
         let (Some(b), Some(e)) = (full_span.start(), full_span.end()) else {
             return Err(undefined());
         };
-        let (d, row) = r.process_span(opts, b, e)?;
+        Some((b, e))
+    };
+    for &(b, e) in spans.iter().chain(&total) {
+        let (d, row, errs) = r.process_span(opts, b, e)?;
         details.push_str(&d);
         rows.push(row);
+        errors.extend(errs);
     }
-    let rows = match rows
-        .into_iter()
-        .collect::<Result<Vec<Vec<String>>, String>>()
-    {
-        Ok(rows) => rows,
-        Err(e) => {
-            // show any --cashflow details before the error, to help troubleshoot it
-            if !details.is_empty() {
-                write_output(opts, &details)?;
-            }
-            return Err(e);
-        }
-    };
     let leaves = |names: &[&str]| -> Vec<Header<String>> {
         names.iter().map(|n| Header::Leaf(n.to_string())).collect()
     };
@@ -276,6 +267,15 @@ pub fn roi(opts: &CliOpts, j: &Journal) -> Result<String, String> {
         col_headers,
         rows,
     };
+    // The report did complete, and a rate with no answer is a permanent
+    // fact about the journal, so this is a warning.
+    if !errors.is_empty() {
+        errors.insert(
+            0,
+            "Some rates of return could not be computed (they are shown as error):".to_string(),
+        );
+        crate::console::warn_after_output(errors.join("\n"));
+    }
     Ok(with_title(
         opts,
         details + &render(ropts.pretty, &table) + "\n",
@@ -596,12 +596,14 @@ impl Roi<'_> {
     /// error that prevents calculating it, and with --cashflow the details
     /// of the calculation; an error if the period has several commodities
     /// (processSpan).
+    /// A period's --cashflow details, its row, and why its rates that show
+    /// as error could not be computed.
     fn process_span(
         &self,
         opts: &CliOpts,
         b: Day,
         e: Day,
-    ) -> Result<Calculated<Vec<String>>, String> {
+    ) -> Result<(String, Vec<String>, Vec<String>), String> {
         let last_day = e.add_days(-1);
         let in_span = |flows: Vec<(Day, MixedAmount)>| -> Result<Vec<(Day, MixedAmount)>, String> {
             (flows.into_iter())
@@ -673,41 +675,40 @@ impl Roi<'_> {
         let show_cash_flow = opts.raw.bool("cashflow");
         let (irr_details, irr) =
             self.internal_rate_of_return(show_cash_flow, &flow_details, &span)?;
-        // upstream's TWR is lazy: its errors (eg amounts in several
-        // commodities) surface only when its details are shown, or when the
-        // IRR was found and the row needs it
         // from each commodity's holdings, which value the same, unless that
         // fails, when the error may show amounts with their costs
         let twr_with = |with_costs| {
             self.time_weighted_return(show_cash_flow, &show_quantity, &sv, &span, with_costs)
         };
-        let (twr_details, twr) = if show_cash_flow || irr.is_ok() {
-            match twr_with(self.valuing_needs_costs()) {
-                Ok(twr) => twr,
-                Err(_) => twr_with(true)?,
-            }
-        } else {
-            (String::new(), Err(String::new()))
+        let (twr_details, twr) = match twr_with(self.valuing_needs_costs()) {
+            Ok(twr) => twr,
+            Err(_) => twr_with(true)?,
         };
         let cash_flow_amount = -span.cash_flow.iter().map(|(_, m)| m).sum::<MixedAmount>();
         let small_is_zero = |x: f64| if x.abs() < 0.01 { 0.0 } else { x };
-        let percent = |x: f64| format!("{}%", show_ffloat(2, small_is_zero(x)));
-        let row = irr.and_then(|irr| {
-            twr.map(|(period, annualized)| {
-                vec![
-                    b.to_string(),
-                    last_day.to_string(),
-                    self.show(&span.value_before),
-                    self.show(&cash_flow_amount),
-                    self.show(&span.value_after),
-                    self.show(&(&span.value_after - &(&span.value_before + &cash_flow_amount))),
-                    percent(irr),
-                    percent(period),
-                    percent(annualized),
-                ]
+        let percent = |x: Option<f64>| match x {
+            Some(x) => format!("{}%", show_ffloat(2, small_is_zero(x))),
+            None => "error".to_string(),
+        };
+        let errors = [("IRR", irr.as_ref().err()), ("TWR", twr.as_ref().err())]
+            .into_iter()
+            .filter_map(|(what, msg)| {
+                let reason: Vec<String> = msg?.lines().map(|l| format!("  {l}")).collect();
+                Some(format!("{b} - {last_day}, {what}:\n{}", reason.join("\n")))
             })
-        });
-        Ok((irr_details + &twr_details, row))
+            .collect();
+        let row = vec![
+            b.to_string(),
+            last_day.to_string(),
+            self.show(&span.value_before),
+            self.show(&cash_flow_amount),
+            self.show(&span.value_after),
+            self.show(&(&span.value_after - &(&span.value_before + &cash_flow_amount))),
+            percent(irr.ok()),
+            percent(twr.as_ref().ok().map(|(period, _)| *period)),
+            percent(twr.as_ref().ok().map(|(_, annualized)| *annualized)),
+        ];
+        Ok((irr_details + &twr_details, row, errors))
     }
 
     /// The time-weighted rate of return for the period, and its annualised
@@ -985,37 +986,89 @@ impl Roi<'_> {
                 render(self.ropts.pretty, &table)
             )
         };
-        if total.is_empty() {
-            // 0% is always a solution, so require at least something here
-            return Ok((details, Ok(0.0)));
-        }
-        let flows: Vec<(f64, f64)> = (total.iter())
-            .map(|(d, m)| Ok((un_mix(m)?.to_f64(), end.diff_days(*d) as f64 / 365.25)))
+        let flows: Vec<(Day, Decimal)> = (total.iter())
+            .map(|(d, m)| Ok((*d, un_mix(m)?)))
             .collect::<Result<_, String>>()?;
-        // interestSum
-        let npv = |rate: f64| {
-            flows
-                .iter()
-                .fold(0.0, |s, (q, years)| s + q * rate.powf(*years))
-        };
-        let irr = solve_irr(npv).map(|r| (r - 1.0) * 100.0);
-        Ok((details, irr))
+        Ok((details, xirr(end, &flows).map_err(irr_error_message)))
     }
 }
 
-/// The rate solving the net present value equation, by Ridders' method in
-/// (1e-12, 10000), or why there is none (solveIRR).
-pub fn solve_irr(npv: impl Fn(f64) -> f64) -> Result<f64, String> {
+/// Why an internal rate of return could not be computed (IrrError).
+#[derive(Debug, PartialEq)]
+pub enum IrrError {
+    /// Money only came out (or is still in at the end), and none was put
+    /// in: the rate is infinite.
+    NothingPutIn,
+    /// All the cash flows fall on this day, so no time passes, but they do
+    /// not add up to zero.
+    AllOnOneDay(Day),
+    /// No solution between -100% and the largest rate searched (1000000%).
+    NotBracketed,
+    /// The search for a solution did not converge.
+    SearchFailed,
+}
+
+/// The message for an IRR that could not be computed (irrErrorMessage).
+fn irr_error_message(e: IrrError) -> String {
+    let why = match e {
+        IrrError::NothingPutIn => {
+            "  Money only came out of the investment in this period (or is still in it at the end), and none was put in\n  (counting its value at the start as put in), so the IRR is infinite.".to_string()
+        }
+        IrrError::AllOnOneDay(d) => format!(
+            "  All of this period's cash flows (including the values at its start and end) fall on {d},\n  so no time passes for the gain or loss to happen in."
+        ),
+        IrrError::NotBracketed => {
+            "  Possible causes: IRR is huge (>1000000%), balance of investment becomes negative at some point in time.".to_string()
+        }
+        IrrError::SearchFailed => {
+            "  Either search does not converge to a solution, or converges too slowly.".to_string()
+        }
+    };
+    format!("Equation for Internal Rate of Return (IRR) can not be solved.\n{why}")
+}
+
+/// The annualised internal rate of return of dated cash flows, as a
+/// percentage, like Excel's XIRR, shared by roi and holdings (xirr). What
+/// is put in is negative; what is taken out, or still held at the end, is
+/// positive. Each flow is compounded from its date to the reference day,
+/// and the rate found by Ridders' method in (1e-12, 10000).
+///
+/// Some cases have no solution, or one the search can not find: no cash
+/// flows are 0%; money put in with nothing coming out or left is -100%;
+/// money coming out or left with nothing put in is an infinite rate, an
+/// error; and flows all on one day are 0% if they add up to zero (but for
+/// a tiny remainder, as valued amounts can leave one), otherwise an error,
+/// no time passing for the gain or loss to happen in.
+pub fn xirr(reference_day: Day, flows: &[(Day, Decimal)]) -> Result<f64, IrrError> {
+    let cf: Vec<&(Day, Decimal)> = flows.iter().filter(|(_, q)| !q.is_zero()).collect();
+    let Some((first, _)) = cf.first() else {
+        return Ok(0.0);
+    };
+    if cf.iter().all(|(_, q)| q.is_negative()) {
+        return Ok(-100.0);
+    }
+    if cf.iter().all(|(_, q)| !q.is_negative()) {
+        return Err(IrrError::NothingPutIn);
+    }
+    if cf.iter().all(|(d, _)| d == first) {
+        let sum = cf.iter().fold(Decimal::ZERO, |s, (_, q)| &s + q);
+        let largest = cf.iter().map(|(_, q)| q.abs()).max().expect("not empty");
+        return if &sum.abs() * &Decimal::from_i64(10_000_000_000) <= largest {
+            Ok(0.0)
+        } else {
+            Err(IrrError::AllOnOneDay(*first))
+        };
+    }
+    // each cash flow's time before the reference day in years, and amount,
+    // converted once: the search evaluates the net value many times
+    let years: Vec<(f64, f64)> = (cf.iter())
+        .map(|(d, q)| (reference_day.diff_days(*d) as f64 / 365.25, q.to_f64()))
+        .collect();
+    let npv = |rate: f64| years.iter().fold(0.0, |s, (y, q)| s + q * rate.powf(*y));
     match ridders(100, 0.00001, (0.000000000001, 10000.0), npv) {
-        RootSearch::Root(s) => Ok(s),
-        RootSearch::NotBracketed => Err(
-            "Equation for Internal Rate of Return (IRR) can not be solved.\n  Possible causes: IRR is huge (>1000000%), balance of investment becomes negative at some point in time."
-                .to_string(),
-        ),
-        RootSearch::SearchFailed => Err(
-            "Equation for Internal Rate of Return (IRR) can not be solved.\n  Either search does not converge to a solution, or converges too slowly."
-                .to_string(),
-        ),
+        RootSearch::Root(rate) => Ok((rate - 1.0) * 100.0),
+        RootSearch::NotBracketed => Err(IrrError::NotBracketed),
+        RootSearch::SearchFailed => Err(IrrError::SearchFailed),
     }
 }
 
@@ -1157,9 +1210,26 @@ mod tests {
 
     #[test]
     fn irr_of_a_year_at_twelve_percent() {
-        // $100 in, $112 out a year (365.25 days) later
-        let npv = |rate: f64| -100.0 * rate.powf(1.0) + 112.0 * rate.powf(0.0);
-        let r = solve_irr(npv).unwrap();
-        assert!(((r - 1.0) * 100.0 - 12.0).abs() < 1e-3);
+        // $100 in, $112 out 365 days later; and the cases with no search
+        let day = |y, m, d| Day::from_ymd(y, m, d).unwrap();
+        let (start, end) = (day(2025, 1, 1), day(2026, 1, 1));
+        let flows = |fs: &[(Day, i64)]| -> Vec<(Day, Decimal)> {
+            fs.iter()
+                .map(|(d, q)| (*d, Decimal::from_i64(*q)))
+                .collect()
+        };
+        let r = xirr(end, &flows(&[(start, -100), (end, 112)])).unwrap();
+        assert!((r - 12.0).abs() < 0.02, "{r}");
+        assert_eq!(xirr(end, &[]), Ok(0.0));
+        assert_eq!(xirr(end, &flows(&[(start, -100)])), Ok(-100.0));
+        assert_eq!(
+            xirr(end, &flows(&[(start, 100)])),
+            Err(IrrError::NothingPutIn)
+        );
+        assert_eq!(xirr(end, &flows(&[(end, -100), (end, 100)])), Ok(0.0));
+        assert_eq!(
+            xirr(end, &flows(&[(end, -100), (end, 50)])),
+            Err(IrrError::AllOnOneDay(end))
+        );
     }
 }

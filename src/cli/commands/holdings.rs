@@ -418,14 +418,12 @@ impl Flat {
     }
 
     /// The annualised rate of return of dated cash flows (negative money
-    /// invested) up to the report date, as a percentage (xirrPct).
+    /// invested) up to the report date, as a percentage, calculated like
+    /// roi's IRR (see xirr for the special cases, such as -100% when nothing
+    /// is left of the money invested); none if it has no solution, such as
+    /// an infinite rate, or can not be solved (xirrPct).
     fn xirr_pct(&self, cf: &[(Day, Decimal)]) -> Option<f64> {
-        let npv = |rate: f64| {
-            cf.iter().fold(0.0, |s, (t, n)| {
-                s + n.to_f64() * rate.powf(self.report_date.diff_days(*t) as f64 / 365.25)
-            })
-        };
-        super::roi::solve_irr(npv).ok().map(|r| (r - 1.0) * 100.0)
+        super::roi::xirr(self.report_date, cf).ok()
     }
 
     /// The XIRR of cash flows and a final value, all in one commodity; not
