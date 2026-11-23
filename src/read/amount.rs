@@ -808,8 +808,10 @@ fn add_amounts(
     })
 }
 
-/// Two amounts multiplied or divided: `*` needs a plain number on one side,
-/// `/` on the right; the result has the other side's commodity and style.
+/// Two amounts multiplied or divided: one side must be a plain number; the
+/// result has the other side's commodity and style. So a number divided by
+/// an amount, as in 1 / 1.14 EUR to invert a rate, is in the amount's
+/// commodity, as in Ledger.
 fn multiply_amounts(
     c: &Cursor,
     region: (usize, usize),
@@ -825,11 +827,11 @@ fn multiply_amounts(
             "can't multiply two amounts with commodity symbols; one side of * should be a plain number",
         ));
     }
-    if op == '/' && b_sym {
+    if op == '/' && a_sym && b_sym {
         return Err(expr_error(
             c,
             region,
-            "the right side of / should be a number without a commodity symbol",
+            "can't divide two amounts with commodity symbols; one side of / should be a plain number",
         ));
     }
     if op == '/' && b.quantity.is_zero() {
@@ -838,6 +840,10 @@ fn multiply_amounts(
     Ok(match op {
         '*' if b_sym => b.multiply(&a.quantity),
         '*' => a.multiply(&b.quantity),
+        _ if b_sym => Amount {
+            quantity: &a.quantity / &b.quantity,
+            ..b
+        },
         _ => a.divide(&b.quantity),
     })
 }
@@ -1242,8 +1248,12 @@ pub(crate) mod tests {
             "$2 * $1",
             "can't multiply two amounts with commodity symbols",
         );
-        err("2 / $1", "the right side of / should be a number");
+        eq("9 / $3", "$", "3", 0);
+        eq("3 / 1.50 EUR", "EUR", "2", 2);
+        assert_eq!(expr("1 / 1.25 EUR").unwrap().style.side, Side::R);
+        err("$9 / $3", "can't divide two amounts with commodity symbols");
         err("$1 / 0", "can't divide by zero");
+        err("1 / $0", "can't divide by zero");
         err(
             "10 EUR/4",
             "this / is read as part of the commodity symbol EUR/; to divide, write a space before it",

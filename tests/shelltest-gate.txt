@@ -124,7 +124,7 @@ import/rulesdir.test
 incomestatement.test
 journal/account-display-order/account-display-order.test
 journal/account-types.test
-journal/amount-expressions.test:1-8,10,12-37
+journal/amount-expressions.test:1-37
 journal/amounts-and-commodities.test
 journal/anon.test
 journal/assertions.test
