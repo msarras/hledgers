@@ -1,6 +1,7 @@
 # Corpus cases the harness does not run, as FILE:CASE followed by the reason.
-# A case whose command line the sh subset can not run gives the reason (none at
-# present: every case's command line runs). A reason starting with
+# A case whose command line the sh subset can not run gives the reason (at
+# present eight cases of upstream's init and assert tests, neither of which
+# hledgers has). A reason starting with
 # `by-design:` marks a case that can not pass by design; it is counted apart,
 # as neither passed nor failed.
 balance/balance.test:7  by-design: hledgers prints a dotted commodity symbol unquoted where hledger quotes it, by decision (README section "Dotted commodity symbols"), so this CSV balance shows AB.C 1 where the case expects hledger's "AB.C" 1
@@ -9,3 +10,11 @@ journal/fastpath.test:6  by-design: hledgers has no fast-path parser (HLEDGER_FA
 journal/fastpath.test:9  by-design: as journal/fastpath.test:6, with HLEDGER_FASTPATH=check (no fast path to check against the general parser)
 journal/fastpath.test:11  by-design: as journal/fastpath.test:6, with HLEDGER_FASTPATH=check (no fast path to check against the general parser)
 journal/fastpath.test:13  by-design: as journal/fastpath.test:6, with HLEDGER_FASTPATH=check (no fast path to check against the general parser)
+init.test:1  diff other than `diff - FILE` (diff -r of the files init wrote)
+init.test:3  test other than `test -e PATH`
+init.test:4  command substitution other than $(pwd) or $(mktemp)
+init.test:5  diff other than `diff - FILE`
+init.test:10  command substitution other than $(pwd) or $(mktemp)
+init.test:12  diff other than `diff - FILE`
+init.test:13  command substitution other than $(pwd) or $(mktemp)
+journal/directive-assert.test:55  command substitution other than $(pwd) or $(mktemp)

@@ -48,13 +48,15 @@ with the way hledger currently works, that's fine. hledgers still does all of
 those things exactly the same way.
 
 The reference is hledger 1.99.6 (development version), pinned as the `hledger/`
-git submodule at commit fb09198fc. That tree supplies the test corpus, the
+git submodule at commit 61d999db5. That tree supplies the test corpus, the
 embedded documents and the benchmark journals; it is never built.
 
 ## Status
 
-The port is complete: the journal reader and writer, valuation, cost
-conversion, lot tracking, the listing commands, the balance reports, the
+The port is complete up to hledger commit fb09198fc, the submodule's commit
+until 2026-11-23; what hledger has changed since is being ported, and the
+embedded manuals already describe it. The port covers the journal reader
+and writer, valuation, cost conversion, lot tracking, the listing commands, the balance reports, the
 register reports and holdings, with all their output formats, the CSV,
 timeclock and timedot readers, the import command, and the command-line
 interface (help, config files, command aliases, add-ons, translations,
@@ -161,8 +163,13 @@ Coinbase for the pairs a tag names (see Prices fetched by `get`). `setup`
 checks the installation, the terminal and the default journal, contacting
 hledger.org over HTTPS (pure Rust TLS: rustls with a
 RustCrypto provider, TLS 1.3 only). Of hledger's
-2420 functional test cases 2414 pass byte-identically, all of them gated,
-with this repo's 96. The other six are listed as by design and not run:
+2621 functional test cases 2404 pass byte-identically, all of them gated,
+with this repo's 96. Another 203 fail: they test what hledger changed
+between fb09198fc and 61d999db5 (the `assert` directive, the `balance:` and
+`change:` queries, the `init` command, `holdings` over a period, `files`
+options, and fixes to `roi`, costs, CSV rules and the journal reader). Eight
+more of the `init` and `assert` cases use shell constructs the harness does
+not run. The other six are listed as by design and not run:
 four (`journal/fastpath.test` 6, 9, 11 and 13) check the statistics line of
 hledger's fast-path journal parser, which hledgers does not have, and two
 (`balance/balance.test` 7 and 8) expect a dotted commodity symbol in
@@ -222,7 +229,8 @@ a separate process.
 - `tests/shelltest-unsupported.txt` lists the cases the harness does not run,
   with the reason: a command line outside its sh subset, or (reason
   `by-design: ...`) a case that can not pass by design, counted apart. At
-  present it holds only the six by-design cases.
+  present it holds the six by-design cases and eight cases of hledger's
+  `init` and `assert` tests.
 - `HLEDGERS_TEST_FILTER=GLOB` runs only matching test files, eg `'cli/*.test'`.
 - `HLEDGERS_TEST_VERBOSE=1` lists every passing case and shows the details of
   every failing case, not just gated ones.
