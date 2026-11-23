@@ -118,7 +118,7 @@ i18n/unicode-error-message.test
 i18n/unicode-print.test
 i18n/unicode-register.test
 i18n/wide-char-layout.test
-import/import.test:1-7
+import/import.test
 import/match.test
 import/rulesdir.test
 incomestatement.test

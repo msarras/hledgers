@@ -376,8 +376,9 @@ fn source_files(dir: &str, pattern: &str) -> Result<Vec<String>, String> {
 }
 
 /// The output of a shell command run in the rules file's directory, with
-/// this text as its input if any; an error if it fails, showing its error
-/// output. A data generating command's error output is shown as a warning
+/// this text as its input if any, and otherwise an empty input, so that it
+/// can not wait for input or take hledger's own; an error if it fails,
+/// showing its error output. A data generating command's error output is shown as a warning
 /// when it succeeds (runCommand, runCommandAsFilter).
 fn run_command(rules_file: &str, cmd: &str, input: Option<&str>) -> Result<String, String> {
     use std::process::Stdio;
@@ -387,7 +388,7 @@ fn run_command(rules_file: &str, cmd: &str, input: Option<&str>) -> Result<Strin
         .stdin(if input.is_some() {
             Stdio::piped()
         } else {
-            Stdio::inherit()
+            Stdio::null()
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
