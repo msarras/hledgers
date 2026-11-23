@@ -137,6 +137,17 @@ fn posting_balancing_amount(set_aside: bool, p: &Posting) -> MixedAmount {
     }
 }
 
+/// The sum of all the transaction's postings, at cost as when balancing it,
+/// unbalanced virtual postings included: for a balanced transaction, zero
+/// or a tolerated imbalance, plus those postings' amounts. It is what a
+/// `change:` query tests for an entry (transactionBalancingSum).
+pub fn transaction_balancing_sum(t: &Transaction) -> MixedAmount {
+    let set_aside = set_aside_test(t);
+    (t.postings.iter())
+        .map(|p| posting_balancing_amount(set_aside(p), p))
+        .sum()
+}
+
 /// The problems that keep this transaction from looking balanced, if any
 /// (transactionCheckBalanced). For the real postings and, separately, the
 /// balanced virtual postings, the amounts at cost must sum to zero, or to

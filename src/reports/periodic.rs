@@ -5,7 +5,7 @@
 //! single-column balance report is its one-period case.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::account::{
     AccountName, AccountType, DepthSpec, account_leaf_name, account_name_clipped_depth,
@@ -370,8 +370,9 @@ pub fn make_report_query(spec: &ReportSpec, span: DateSpan) -> ReportSpec {
 
 /// The postings, and parts of amounts, the query matches (or with
 /// --related, their sibling postings) within the report span, which for a
-/// report needing the postings before its start is all time to the
-/// report's end; valued as the options say, unless that happens after
+/// report needing the postings before its start (a historical one, or one
+/// whose query has a `balance:` term) is all time to the report's end;
+/// valued as the options say, unless that happens after
 /// summing; without postings that have no amount; with every amount 1 when
 /// counting (getPostings, journalValueAndFilterPostingsWith). They are the
 /// journal's own when no amount changes, otherwise those of a filtered and
@@ -384,7 +385,7 @@ pub fn get_postings<'a>(
     valued: &'a mut Option<Journal>,
 ) -> Result<Vec<PostingRef<'a>>, String> {
     let ropts = &spec.opts;
-    let full_span = if ropts.requires_historical() {
+    let full_span = if ropts.requires_historical() || spec.row_query.has_balance() {
         DateSpan::exact(None, span.end())
     } else {
         span
@@ -443,8 +444,10 @@ pub fn get_postings<'a>(
 
 /// The account tree of a multi-period balance report, from its postings:
 /// their accounts clipped to the query's depth, one posting per
-/// transaction and account when counting transactions; balances
-/// accumulated and valued as the options say; boring accounts marked;
+/// transaction and account when counting transactions; without those of
+/// accounts the query's `change:` and `balance:` terms do not match;
+/// balances accumulated and valued as the options say; boring accounts
+/// marked;
 /// signs inverted with --invert; the declared accounts the query matches
 /// added with --declared and --empty; declaration orders set
 /// (generateMultiBalanceAccount).
@@ -470,6 +473,17 @@ pub fn generate_multi_balance_account(
         let mut seen = HashSet::new();
         clipped.retain(|(p, a)| seen.insert((p.t.map(|t| t.index), *a)));
     }
+    // change: and balance: terms act as an account filter (applyRowQuery),
+    // so that parents' balances including subaccounts, the totals and the
+    // percentages are of the matching accounts; they test each account's
+    // own amounts, with their real signs, after any conversion or valuation
+    if !spec.row_query.is_null() {
+        let amounts = account_row_amounts(spec, j, oracle, colspans, &clipped)?;
+        clipped.retain(|(_, a)| {
+            let (change, balance) = &amounts[a];
+            spec.row_query.matches_row_amounts(change, balance)
+        });
+    }
     let mut acct = calculate_report_account(spec, j, oracle, colspans, &clipped)?;
     mark_account_boring(spec, &mut acct);
     if ropts.invert {
@@ -482,9 +496,44 @@ pub fn generate_multi_balance_account(
     Ok(acct)
 }
 
+/// Each account's own change over the report periods, and own balance at
+/// their end, from these postings (with their clipped account names),
+/// which may include postings before the report's start (see
+/// [`get_postings`]), counting in the balances only. When the report
+/// values after summing, both are valued at the report's end
+/// (accountRowAmounts).
+pub fn account_row_amounts<'a>(
+    spec: &ReportSpec,
+    j: &Journal,
+    oracle: &PriceOracle,
+    colspans: Option<&DayPartition>,
+    postings: &[(PostingRef, &'a str)],
+) -> Result<HashMap<&'a str, (MixedAmount, MixedAmount)>, String> {
+    let ropts = &spec.opts;
+    // each account's change in the report periods, and balance before them
+    let mut sums: HashMap<&str, (MixedAmount, MixedAmount)> = HashMap::new();
+    for (p, a) in postings {
+        let in_period = colspans.is_none_or(|c| c.find(ropts.posting_date(p.p, p.t)).0.is_some());
+        let (change, before) = sums.entry(a).or_default();
+        let sum = if in_period { change } else { before };
+        *sum = std::mem::take(sum) + &p.p.amount;
+    }
+    let value = mixed_amount_apply_valuation_after_sum(ropts, j, oracle);
+    let end = colspans.map(|c| c.start_end().1);
+    for (change, balance) in sums.values_mut() {
+        *balance = std::mem::take(balance) + &*change;
+        if let (Some(value), Some(end)) = (&value, end) {
+            *change = value(end, change)?;
+            *balance = value(end, balance)?;
+        }
+    }
+    Ok(sums)
+}
+
 /// The tree with the declared accounts the query's account, type and tag
 /// terms match (clipped to its depth) added, not boring, with zero
-/// balances (addDeclaredAccounts).
+/// balances; none if the query's `change:` and `balance:` terms do not
+/// match zero, these accounts having no postings (addDeclaredAccounts).
 fn add_declared_accounts(
     spec: &ReportSpec,
     j: &Journal,
@@ -499,6 +548,9 @@ fn add_declared_accounts(
             .map_or(&[][..], Vec::as_slice)
     };
     let mut names: Vec<&str> = j.declared_account_names().map(|a| &**a).collect();
+    if !(spec.row_query).matches_row_amounts(&MixedAmount::null(), &MixedAmount::null()) {
+        names.clear();
+    }
     names.sort_unstable();
     names.dedup();
     let declared: Vec<&str> = names
@@ -610,8 +662,9 @@ fn calculate_report_account(
 /// Mark the accounts a report can leave out (markAccountBoring). With a
 /// depth limit of 0, every account but the root. Otherwise the root, and
 /// each account both boring itself (deeper than its depth limit, or with
-/// all its period amounts looking zero, unless --empty keeps it) and a
-/// boring parent (in list mode always; in tree mode, one with fewer than
+/// all its period amounts looking zero, unless --empty keeps it, or a
+/// `balance:` term in the query does, which shows accounts by a balance
+/// that may not change in the report periods) and a boring parent (in list mode always; in tree mode, one with fewer than
 /// two interesting subaccounts, or one with --no-elide or at the fold
 /// depth, or dropped by --drop).
 fn mark_account_boring(spec: &ReportSpec, acct: &mut AccountTree<BalanceData>) {
@@ -631,7 +684,12 @@ fn mark_account_boring(spec: &ReportSpec, acct: &mut AccountTree<BalanceData>) {
     }
     let tree = ropts.account_list_mode == AccountListMode::Tree;
     let strip_costs = ropts.conversion_op != Some(ConversionOp::NoConversionOp);
-    let has_postings = |a: &Account<BalanceData>| a.data.periods.values().any(|b| b.postings > 0);
+    // with a balance: term, an account's postings may all be before the
+    // report periods
+    let has_balance = spec.row_query.has_balance();
+    let has_postings = |a: &Account<BalanceData>| {
+        a.data.periods.values().any(|b| b.postings > 0) || (has_balance && a.data.pre.postings > 0)
+    };
     // subaccounts first, their marks being needed
     for i in (0..acct.accounts.len()).rev() {
         let a = &acct.accounts[i];
@@ -644,7 +702,7 @@ fn mark_account_boring(spec: &ReportSpec, acct: &mut AccountTree<BalanceData>) {
             has_postings(a)
                 || (ropts.no_elide && level > ropts.drop && acct.any(i, &|a| has_postings(a)))
         };
-        let keep_empty = ropts.empty && keep_when_empty;
+        let keep_empty = (ropts.empty || has_balance) && keep_when_empty;
         let all_zeros = !keep_empty
             && a.data.periods.values().all(|b| {
                 let m = if tree && level == qdepth {

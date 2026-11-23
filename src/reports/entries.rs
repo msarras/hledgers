@@ -1,6 +1,7 @@
 //! The transactions a report shows (Hledger.Reports.EntriesReport).
 
 use crate::model::{Journal, Transaction};
+use crate::read::balancing::transaction_balancing_sum;
 use crate::reports::opts::ReportSpec;
 use crate::valuation::ConversionOp;
 
@@ -14,14 +15,24 @@ pub fn entries_report(spec: &ReportSpec, j: Journal) -> Result<Vec<Transaction>,
 }
 
 /// Like [`entries_report`], keeping the journal order, as the journal
-/// with just those transactions (entriesReportUnsorted).
+/// with just those transactions (entriesReportUnsorted). The query's
+/// `change:` and `balance:` terms both test each entry's sum of postings
+/// (an entry has no balance), at cost as when it was balanced, whatever
+/// the valuation and --invert.
 pub fn entries_report_unsorted(spec: &ReportSpec, mut j: Journal) -> Result<Journal, String> {
     let q = spec.query.clone().filter(|q| !q.is_depth());
+    let row_query = &spec.row_query;
+    let sum_matches = |t: &Transaction| {
+        row_query.is_null() || {
+            let sum = transaction_balancing_sum(t);
+            row_query.matches_row_amounts(&sum, &sum)
+        }
+    };
     // account type terms match through the journal's account types (filterJournalTransactions)
     let txns = std::mem::take(&mut j.txns);
     j.txns = txns
         .into_iter()
-        .filter(|t| q.matches_transaction_extra(&|a| j.account_type(a), t))
+        .filter(|t| sum_matches(t) && q.matches_transaction_extra(&|a| j.account_type(a), t))
         .collect();
     let mut j = spec
         .clone()

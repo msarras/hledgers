@@ -46,7 +46,11 @@ impl AccountTransactionsReportItem {
 /// account query matches, most recent first, and the balance its running
 /// total starts from: zero, or with --historical and a start date in the
 /// query, the sum of the account's postings before that date (with
-/// --average, their average per transaction). A depth limit is ignored;
+/// --average, their average per transaction). Transactions whose change to
+/// the account, or the account's real balance after them (from the
+/// journal's start, with or without --historical), the query's `change:`
+/// and `balance:` terms do not match are left out, still counting in the
+/// running total. A depth limit is ignored;
 /// cur: and amt: terms select parts of amounts before valuation
 /// (accountTransactionsReportWithStart). The account query may instead be
 /// the error of finding no account, which is returned only if a posting
@@ -113,9 +117,12 @@ pub fn account_transactions_report(
     }
     // the number of the first item, and the running total or average
     // before it, which with --historical include the transactions before
-    // the report's start
-    let (start_num, start_bal) = if ropts.balance_accum != BalanceAccumulation::Historical {
-        (1, MixedAmount::null())
+    // the report's start; and for a balance: term, the account's real
+    // balance before it
+    let historical = ropts.balance_accum == BalanceAccumulation::Historical;
+    let row_query = &spec.row_query;
+    let (start_num, start_bal, real_start) = if !historical && !row_query.has_balance() {
+        (1, MixedAmount::null(), None)
     } else {
         // the postings before the report's start, by whichever kind of
         // date its start date is: the report's kind if it has one, else
@@ -145,10 +152,14 @@ pub fn account_transactions_report(
             .collect();
         let n = prior.len();
         let sum = sum_postings(prior.into_iter().flatten());
-        if ropts.average {
-            (n + 1, sum.divide(&Decimal::from_i64(n as i64)))
+        let real_start = row_query.has_balance().then(|| sum.clone());
+        if !historical {
+            (1, MixedAmount::null(), real_start)
+        } else if ropts.average {
+            let average = sum.divide(&Decimal::from_i64(n as i64));
+            (n + 1, average, real_start)
         } else {
-            (n + 1, sum)
+            (n + 1, sum, real_start)
         }
     };
     let mut dated: Vec<(Day, Transaction)> = (aj.txns.into_iter())
@@ -169,6 +180,7 @@ pub fn account_transactions_report(
     let running = register_running_calculation(ropts);
     let mut items = Vec::new();
     let (mut i, mut bal) = (start_num, start_bal.clone());
+    let mut real_bal = real_start;
     for (d, t) in dated.into_iter().rev() {
         let acct_txn = filter_transaction_postings_extra(&types, &reportq, &t);
         if acct_txn.postings.is_empty() {
@@ -199,6 +211,12 @@ pub fn account_transactions_report(
         };
         bal = running(i, bal, &amount);
         i += 1;
+        if let Some(b) = &mut real_bal {
+            *b = std::mem::take(b) + &amount;
+        }
+        if !row_query.matches_row_amounts(&amount, real_bal.as_ref().unwrap_or(&amount)) {
+            continue;
+        }
         let split = other_names.len() > 1;
         items.push(AccountTransactionsReportItem {
             acct_txn: Transaction {

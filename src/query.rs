@@ -50,6 +50,13 @@ pub enum Query {
     Amt(OrdPlus, Decimal, Option<String>),
     /// Commodity symbols this regex matches all of.
     Cur(Regexp),
+    /// Like Amt, for a report row's (or an entry's) change: the sum of its
+    /// postings. Postings match it; reports apply it to their rows (see
+    /// [`split_row_terms`](Query::split_row_terms)).
+    Change(OrdPlus, Decimal, Option<String>),
+    /// Like Amt, for a report row's balance: the sum of its postings to
+    /// the end of its period. Applied as Change is.
+    Balance(OrdPlus, Decimal, Option<String>),
     /// Any visible text this regex matches part of, or a date in the span,
     /// given when the pattern is also a period expression.
     Find(Regexp, Option<DateSpan>),
@@ -64,7 +71,7 @@ pub enum Query {
     AllPostings(Vec<Query>),
 }
 
-/// A comparison for `amt:` queries: less than, at most, more than, at
+/// A comparison for `amt:`, `change:` and `balance:` queries: less than, at most, more than, at
 /// least, or equal to a number, with the Abs forms comparing absolute
 /// values (OrdPlus).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,10 +115,12 @@ fn special_tag(name: &str, value: Option<&str>) -> Result<Query, String> {
 }
 
 /// The query term prefixes, apart from `not:` (queryprefixes).
-pub const QUERY_PREFIXES: [&str; 21] = [
+pub const QUERY_PREFIXES: [&str; 23] = [
     "inacctonly:",
     "inacct:",
     "amt:",
+    "change:",
+    "balance:",
     "code:",
     "desc:",
     "payee:",
@@ -141,7 +150,8 @@ pub fn parse_query(today: Day, s: &str) -> Result<(Query, Vec<QueryOpt>), String
 
 /// The query and query options of these terms (parseQueryList): account
 /// terms are ORed, as are description terms and status terms, then all are
-/// ANDed.
+/// ANDed. A `change:` or `balance:` term where reports could not apply it
+/// is an error.
 pub fn parse_query_list(
     today: Day,
     terms: &[impl AsRef<str>],
@@ -153,7 +163,9 @@ pub fn parse_query_list(
         queries.push(q);
         opts.extend(o);
     }
-    Ok((combine_queries_by_type(queries), opts))
+    let q = combine_queries_by_type(queries);
+    q.clone().split_row_terms()?;
+    Ok((q, opts))
 }
 
 /// Queries combined as separate terms are (combineQueriesByType): the
@@ -292,6 +304,14 @@ pub fn parse_query_term(today: Day, s: &str) -> Result<(Query, Vec<QueryOpt>), S
     if let Some(a) = prefixed("amt:") {
         let (ord, q, symbol) = parse_amount_query_arg("amt", a)?;
         return query(Query::Amt(ord, q, symbol));
+    }
+    if let Some(a) = prefixed("change:") {
+        let (ord, q, symbol) = parse_amount_query_arg("change", a)?;
+        return query(Query::Change(ord, q, symbol));
+    }
+    if let Some(a) = prefixed("balance:") {
+        let (ord, q, symbol) = parse_amount_query_arg("balance", a)?;
+        return query(Query::Balance(ord, q, symbol));
     }
     if let Some(d) = prefixed("depth:") {
         let DepthSpec { flat, regexps } = parse_depth_spec(d)?;
@@ -566,7 +586,7 @@ pub fn parse_amount_query_term(arg: &str) -> Result<(OrdPlus, Decimal), String> 
     ))
 }
 
-/// The argument of an `amt:` term: a comparison and a number as
+/// The argument of an `amt:`, `change:` or `balance:` term: a comparison and a number as
 /// [`parse_amount_query_term`] reads them, with an optional commodity
 /// symbol, quoted if it needs to be, before or after the number and its
 /// sign, as in `>$100`, `>-$100`, `>100 EUR` or `>"AAPL 2026" 5`
@@ -791,6 +811,87 @@ impl Query {
             _ => Query::Any,
         };
         q.simplify()
+    }
+
+    /// The query's row terms (its `change:` and `balance:` terms, negated
+    /// ones too), which reports test against their rows' summed amounts,
+    /// and the rest of it (querySplitRowTerms). Row terms must be combined
+    /// with the rest by AND; one anywhere else is an error.
+    pub fn split_row_terms(self) -> Result<(Query, Query), String> {
+        fn conjuncts(q: Query, into: &mut Vec<Query>) {
+            match q {
+                Query::And(qs) => qs.into_iter().for_each(|q| conjuncts(q, into)),
+                q => into.push(q),
+            }
+        }
+        let mut all = Vec::new();
+        conjuncts(self, &mut all);
+        let (row_terms, others): (Vec<Query>, Vec<Query>) =
+            all.into_iter().partition(Query::is_row_term_or_negated);
+        if others.iter().any(|q| q.has_term(Query::is_row_term)) {
+            return Err(
+                "change: and balance: can only be combined with other query terms by AND \
+                 (not inside OR, a negated group, any: or all:)"
+                    .to_string(),
+            );
+        }
+        Ok((
+            Query::And(row_terms).simplify(),
+            Query::And(others).simplify(),
+        ))
+    }
+
+    /// Whether `p` holds for this query or any query in it, at any depth
+    /// (queryHasTerm).
+    pub fn has_term(&self, p: fn(&Query) -> bool) -> bool {
+        p(self)
+            || match self {
+                Query::Not(q) => q.has_term(p),
+                Query::And(qs) | Query::Or(qs) | Query::AnyPosting(qs) | Query::AllPostings(qs) => {
+                    qs.iter().any(|q| q.has_term(p))
+                }
+                _ => false,
+            }
+    }
+
+    /// Whether this is a `change:` or `balance:` term (queryIsRowTerm).
+    pub fn is_row_term(&self) -> bool {
+        matches!(self, Query::Change(..) | Query::Balance(..))
+    }
+
+    /// Whether this is a `change:` or `balance:` term, perhaps negated
+    /// (isRowTerm).
+    fn is_row_term_or_negated(&self) -> bool {
+        match self {
+            Query::Not(q) => q.is_row_term_or_negated(),
+            q => q.is_row_term(),
+        }
+    }
+
+    /// Whether the query has a `balance:` term anywhere, for which a
+    /// report needs the postings before its start (queryHasBalance).
+    pub fn has_balance(&self) -> bool {
+        self.has_term(|q| matches!(q, Query::Balance(..)))
+    }
+
+    /// Whether the query's `change:` and `balance:` terms match a report
+    /// row (or an entry) with this change and this balance, each as an
+    /// `amt:` term matches an amount: if any commodity's total, or with a
+    /// symbol that commodity's, passes the comparison. Costs are ignored,
+    /// so that a commodity's amounts at different costs are one total.
+    /// Other kinds of term match (matchesRowAmounts).
+    pub fn matches_row_amounts(&self, change: &MixedAmount, balance: &MixedAmount) -> bool {
+        let amt = |ord: &OrdPlus, n: &Decimal, symbol: &Option<String>, m: &MixedAmount| {
+            Query::Amt(*ord, n.clone(), symbol.clone())
+                .matches_mixed_amount(&m.clone().strip_costs())
+        };
+        match self {
+            Query::Not(q) if q.is_row_term_or_negated() => !q.matches_row_amounts(change, balance),
+            Query::And(qs) => qs.iter().all(|q| q.matches_row_amounts(change, balance)),
+            Query::Change(ord, n, symbol) => amt(ord, n, symbol, change),
+            Query::Balance(ord, n, symbol) => amt(ord, n, symbol, balance),
+            _ => true,
+        }
     }
 
     /// Whether `p` holds for any term of this query, looking inside And and
@@ -1075,6 +1176,9 @@ impl Query {
     /// its tags and its transaction's.
     pub fn matches_posting(&self, p: PostingRef) -> bool {
         match self {
+            // change: and balance: terms are about report rows, not postings
+            Query::Not(q) if q.is_row_term_or_negated() => true,
+            Query::Change(..) | Query::Balance(..) => true,
             Query::Not(q) => !q.matches_posting(p),
             Query::Any => true,
             Query::None => false,
@@ -1123,6 +1227,7 @@ impl Query {
     ) -> bool {
         let m = |q: &Query, p: PostingRef| q.matches_posting_extra(types, p);
         match self {
+            Query::Not(q) if q.is_row_term_or_negated() => true,
             Query::Not(q) => !m(q, p),
             Query::Or(qs) => qs.iter().any(|q| m(q, p)),
             Query::And(qs) => qs.iter().all(|q| m(q, p)),
@@ -1150,6 +1255,10 @@ impl Query {
         };
         let each = |qs: &[Query], p| qs.iter().all(|q| q.matches_posting(PostingRef::new(t, p)));
         match self {
+            // change: and balance: terms are applied by reports, to
+            // entries' sums (see reports::entries)
+            Query::Not(q) if q.is_row_term_or_negated() => true,
+            Query::Change(..) | Query::Balance(..) => true,
             Query::Not(q) => !q.matches_transaction(t),
             Query::Any => true,
             Query::None => false,
@@ -1192,6 +1301,7 @@ impl Query {
                 .all(|q| q.matches_posting_extra(types, PostingRef::new(t, p)))
         };
         match self {
+            Query::Not(q) if q.is_row_term_or_negated() => true,
             Query::Not(q) => !m(q),
             Query::Or(qs) => qs.iter().any(m),
             Query::And(qs) => qs.iter().all(m),
@@ -1437,7 +1547,7 @@ pub fn in_account(opts: &[QueryOpt]) -> Option<(AccountName, bool)> {
 
 pub(crate) mod tests {
     use super::*;
-    use crate::amount::{Amount, usd};
+    use crate::amount::{Amount, AmountCost, usd};
     use crate::dates::EfDay;
     use crate::model::{Posting, Transaction};
 
@@ -1852,8 +1962,14 @@ pub(crate) mod tests {
         assert_eq!(p("-0.23"), Ok((Eq, d("-0.23"))));
         assert!(p("-0,23").is_err());
         assert!(p("=.23").is_err());
-        // tests_Query "parseAmountQueryArg"
-        let a = |s: &str| parse_amount_query_arg("amt", s);
+    }
+
+    // tests_Query "parseAmountQueryArg".
+    #[cfg_attr(test, test)]
+    pub(crate) fn parsing_amount_args() {
+        use OrdPlus::*;
+        let d = |s: &str| s.parse::<Decimal>().unwrap();
+        let a = |s: &str| parse_amount_query_arg("change", s);
         let sym = |s: &str| Some(s.to_string());
         assert_eq!(a(">100"), Ok((AbsGt, d("100"), None)));
         assert_eq!(a("<0"), Ok((Lt, d("0"), None)));
@@ -1876,9 +1992,84 @@ pub(crate) mod tests {
         }
         assert_eq!(
             a(">1,000").unwrap_err(),
-            "could not parse \"amt:>1,000\": expected a comparison operator followed by an \
+            "could not parse \"change:>1,000\": expected a comparison operator followed by an \
              optionally-signed number, with an optional commodity symbol"
         );
+    }
+
+    // tests_Query "querySplitRowTerms".
+    #[cfg_attr(test, test)]
+    pub(crate) fn splitting_row_terms() {
+        let c1 = Query::Change(OrdPlus::AbsGt, Decimal::from_i64(1), None);
+        let b1 = Query::Balance(OrdPlus::Lt, Decimal::ZERO, None);
+        let not = |q: &Query| Query::Not(Box::new(q.clone()));
+        let a = acct("a");
+        let split = |q: Query| q.split_row_terms();
+        assert_eq!(
+            split(Query::And(vec![a.clone(), c1.clone()])),
+            Ok((c1.clone(), a.clone()))
+        );
+        assert_eq!(
+            split(Query::And(vec![a.clone(), not(&c1), b1.clone()])),
+            Ok((Query::And(vec![not(&c1), b1.clone()]), a.clone()))
+        );
+        assert_eq!(split(c1.clone()), Ok((c1.clone(), Query::Any)));
+        assert_eq!(split(a.clone()), Ok((Query::Any, a.clone())));
+        assert!(split(Query::Or(vec![a.clone(), c1.clone()])).is_err());
+        let group = Query::And(vec![a.clone(), b1.clone()]);
+        assert!(split(not(&group)).is_err());
+        assert!(split(Query::AnyPosting(vec![c1.clone()])).is_err());
+        assert!(q("expr:'change:>1 or a'").is_err());
+        assert!(q("expr:'not balance:>1 and a'").is_ok());
+        assert!(Query::And(vec![a.clone(), not(&b1)]).has_balance());
+        assert!(!Query::And(vec![a, c1]).has_balance());
+    }
+
+    // tests_Query "matchesRowAmounts".
+    #[cfg_attr(test, test)]
+    pub(crate) fn matching_row_amounts() {
+        use OrdPlus::*;
+        let n = Decimal::from_i64;
+        let c = |ord, q: i64| Query::Change(ord, n(q), None);
+        let b = |ord, q: i64| Query::Balance(ord, n(q), None);
+        let in_eur = |ord, q: i64| Query::Change(ord, n(q), Some("EUR".to_string()));
+        let of = |sym: &str, q: i64| {
+            Amount::null()
+                .with_commodity(sym.into())
+                .with_quantity(n(q))
+        };
+        let usd = |q: i64| MixedAmount::from_amount(of("$", q));
+        let none = MixedAmount::null;
+        let mixed = MixedAmount::from_amounts([of("$", 200), of("EUR", 1)]);
+        assert!(c(AbsGt, 1).matches_row_amounts(&usd(-2), &none()));
+        assert!(!c(Gt, 1).matches_row_amounts(&usd(-2), &none()));
+        assert!(c(AbsEq, 0).matches_row_amounts(&none(), &usd(2)));
+        // balance: tests the balance, not the change
+        assert!(b(Lt, 0).matches_row_amounts(&usd(2), &usd(-5)));
+        assert!(!b(Lt, 0).matches_row_amounts(&usd(-5), &usd(2)));
+        // several commodities: a match if any part is
+        assert!(c(AbsGt, 100).matches_row_amounts(&mixed, &none()));
+        assert!(!c(AbsGt, 1000).matches_row_amounts(&mixed, &none()));
+        // with a symbol, just that commodity's part; none of it is no match
+        assert!(!in_eur(AbsGt, 100).matches_row_amounts(&mixed, &none()));
+        assert!(in_eur(AbsLt, 100).matches_row_amounts(&mixed, &none()));
+        assert!(!in_eur(AbsLt, 100).matches_row_amounts(&usd(2), &none()));
+        // a commodity's amounts at different costs are one total
+        let at = |q: i64, cost: i64| {
+            let cost = AmountCost::Unit(Box::new(of("$", cost)));
+            Amount {
+                cost: Some(cost),
+                ..of("X", q)
+            }
+        };
+        let lots = MixedAmount::from_amounts([at(10, 1), at(-9, 2)]);
+        assert!(!b(Lt, 0).matches_row_amounts(&none(), &lots));
+        assert!(b(AbsEq, 1).matches_row_amounts(&none(), &lots));
+        let not_c = Query::Not(Box::new(c(AbsGt, 1)));
+        assert!(!not_c.matches_row_amounts(&usd(2), &none()));
+        assert!(Query::And(vec![c(Gt, 1), b(Lt, 3)]).matches_row_amounts(&usd(2), &usd(2)));
+        assert!(!Query::And(vec![c(Gt, 1), b(Gt, 3)]).matches_row_amounts(&usd(2), &usd(2)));
+        assert!(Query::Any.matches_row_amounts(&usd(2), &usd(2)));
     }
 
     // tests_Query "queryStartDate" and "queryEndDate".

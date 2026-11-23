@@ -445,7 +445,12 @@ pub fn mixed_amount_apply_valuation_after_sum<'a>(
 pub struct ReportSpec {
     pub opts: ReportOpts,
     pub today: Day,
+    /// The query, without any `change:` and `balance:` terms.
     pub query: Query,
+    /// The query's `change:` and `balance:` terms, which reports test
+    /// against their rows' (or entries') summed amounts; Any if none
+    /// (see [`Query::split_row_terms`]).
+    pub row_query: Query,
     pub query_opts: Vec<QueryOpt>,
 }
 
@@ -461,11 +466,13 @@ impl ReportSpec {
         }) {
             opts.interval = i;
         }
-        let query = Query::And(vec![opts.query_from_flags(), args_query]).simplify();
+        let (row_query, query) =
+            Query::And(vec![opts.query_from_flags(), args_query]).split_row_terms()?;
         Ok(ReportSpec {
             opts,
             today,
             query,
+            row_query,
             query_opts,
         })
     }

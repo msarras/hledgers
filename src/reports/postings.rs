@@ -53,7 +53,11 @@ type TxnPosting<'j> = (Posting, Option<&'j Transaction>);
 /// costs stripped unless shown, negated with --invert, in date order
 /// unless sorted; without zero amounts unless --empty or --average; with a
 /// report interval, summarised by account in each period; each with the
-/// running total or average (postingsReport).
+/// running total or average; without those whose amount, or whose
+/// balance after them, the query's `change:` and `balance:` terms do not
+/// match, which still count in the running totals. The balance tested is
+/// the real one, from the journal's start, with or without --historical
+/// (postingsReport).
 pub fn postings_report<'j>(
     spec: &ReportSpec,
     j: &'j Journal,
@@ -97,8 +101,11 @@ pub fn postings_report<'j>(
         MixedAmount::null()
     };
     let start_num = if historical { preceding.len() + 1 } else { 1 };
+    let row_query = &spec.row_query;
+    let real_start =
+        (row_query.has_balance()).then(|| sum_postings(preceding.iter().map(|(p, _)| p)));
     Ok(postings_report_items(
-        ropts, &depth, start_bal, start_num, display,
+        ropts, &depth, start_bal, start_num, row_query, real_start, display,
     ))
 }
 
@@ -331,22 +338,36 @@ fn summarise_postings_in_date_span(
 /// The report's items from its postings or summary postings: each with
 /// its date and description if shown, its account clipped to the depth
 /// limit (summary postings' are already), and the running calculation
-/// after it, starting from this balance and item number
+/// after it, starting from this balance and item number; less those the
+/// row query does not match by their amount, or by the real balance after
+/// them, which starts from `real_start` and is kept only if a `balance:`
+/// term needs it. Dates and descriptions are shown as for the items left
 /// (postingsReportItems, mkpostingsReportItem).
 fn postings_report_items<'j>(
     ropts: &ReportOpts,
     depth: &DepthSpec,
     start_bal: MixedAmount,
     start_num: usize,
+    row_query: &Query,
+    real_start: Option<MixedAmount>,
     ps: Vec<(TxnPosting<'j>, Option<Period>)>,
 ) -> Vec<PostingsReportItem<'j>> {
     let running = register_running_calculation(ropts);
     let date = |p: &Posting, t: Option<&Transaction>| ropts.posting_date(p, t);
     let mut items = Vec::with_capacity(ps.len());
     let mut bal = start_bal;
+    let mut real_bal = real_start;
     // the previous posting's transaction, date and period (initially nullposting's)
     let mut prev: (Option<*const Transaction>, Day, Option<Period>) = (None, null_date(), None);
     for (i, ((mut p, t), period)) in ps.into_iter().enumerate() {
+        bal = running(start_num + i, bal, &p.amount);
+        if let Some(b) = &mut real_bal {
+            *b = std::mem::take(b) + &p.amount;
+        }
+        let balance = real_bal.as_ref().unwrap_or(&p.amount);
+        if !row_query.matches_row_amounts(&p.amount, balance) {
+            continue;
+        }
         let d = date(&p, t);
         let txn = t.map(std::ptr::from_ref);
         let (show_date, show_desc) = if period.is_some() {
@@ -362,7 +383,6 @@ fn postings_report_items<'j>(
                 p.account = AccountName::from(clipped);
             }
         }
-        bal = running(start_num + i, bal, &p.amount);
         items.push(PostingsReportItem {
             date: show_date.then_some(d),
             period,

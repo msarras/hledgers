@@ -4,11 +4,14 @@
 
 use std::collections::HashSet;
 
-use crate::account::{ACCT_SEP, AccountName, UNBUDGETED_ACCOUNT_NAME, expand_account_name};
+use crate::account::{
+    ACCT_SEP, AccountName, UNBUDGETED_ACCOUNT_NAME, clip_or_ellipsify_account_name,
+    expand_account_name, is_account_name_prefix_of,
+};
 use crate::amount::{CommodityStyles, MixedAmount};
 use crate::dates::PeriodData;
 use crate::dates::{DateSpan, Interval, interval_boundary_before};
-use crate::model::{Journal, Transaction};
+use crate::model::{Journal, PostingRef, Transaction};
 use crate::query::Query;
 use crate::read::BalancingOpts;
 use crate::read::balancing::journal_balance_transactions;
@@ -17,8 +20,8 @@ use crate::read::modifiers::run_periodic_transaction;
 use crate::reports::account_tree::{AccountTree, BalanceData};
 use crate::reports::opts::{AccountListMode, BalanceAccumulation, ReportOpts, ReportSpec};
 use crate::reports::periodic::{
-    Balance, DisplayName, PeriodicReport, PeriodicReportRow, generate_multi_balance_account,
-    generate_periodic_report, get_postings,
+    Balance, DisplayName, PeriodicReport, PeriodicReportRow, account_row_amounts,
+    generate_multi_balance_account, generate_periodic_report, get_postings,
 };
 use crate::valuation::PriceOracle;
 
@@ -43,8 +46,12 @@ impl PeriodicReport<DisplayName, BudgetCell> {
 /// part of) in each period of the report span and before it; accounts
 /// with no goal of their own or above them moved under `<unbudgeted>`,
 /// and without --empty, subaccounts with no goal of their own merged into
-/// their nearest parent with one. Reported in tree mode
-/// (budgetReport).
+/// their nearest parent with one. Reported in tree mode. The query's
+/// `change:` and `balance:` terms hide the rows whose actual change over
+/// the report periods, or actual balance at their end, subaccounts
+/// included, does not match; unlike in other balance reports, the other
+/// rows and the totals stay as they are, goals often being set on parent
+/// accounts (budgetReport).
 pub fn budget_report(
     spec: &ReportSpec,
     bopts: &BalancingOpts,
@@ -68,6 +75,11 @@ pub fn budget_report(
     let oracle = PriceOracle::new(ropts.infer_prices, ropts.debug, j);
     let budget_spec = ReportSpec {
         query: budget_goal_query(&spec.query),
+        row_query: Query::Any,
+        ..spec.clone()
+    };
+    let actual_spec = ReportSpec {
+        row_query: Query::Any,
         ..spec.clone()
     };
     let (_, actual_spans) = spec.report_span(&actualj)?;
@@ -85,6 +97,7 @@ pub fn budget_report(
         (_, Some(b)) => actual_spans.as_ref().and_then(|a| b.union(a)),
     };
     let (mut actual_valued, mut goals_valued) = (None, None);
+    // with the row query, so that a balance: term fetches the earlier postings
     let actual = get_postings(spec, &actualj, &oracle, report_span, &mut actual_valued)?;
     let goals = get_postings(
         &budget_spec,
@@ -93,10 +106,27 @@ pub fn budget_report(
         report_span,
         &mut goals_valued,
     )?;
-    let actual =
-        generate_multi_balance_account(spec, &actualj, &oracle, actual_spans.as_ref(), &actual)?;
+    let row_amounts = if spec.row_query.is_null() {
+        None
+    } else {
+        let depth = spec.query.depth();
+        let clipped: Vec<(PostingRef, &str)> = (actual.iter())
+            .map(|p| (*p, clip_or_ellipsify_account_name(&depth, &p.p.account)))
+            .collect();
+        let spans = actual_spans.as_ref();
+        Some(account_row_amounts(
+            spec, &actualj, &oracle, spans, &clipped,
+        )?)
+    };
+    let actual = generate_multi_balance_account(
+        &actual_spec,
+        &actualj,
+        &oracle,
+        actual_spans.as_ref(),
+        &actual,
+    )?;
     // without goals, no zero goals either
-    let combined = if goals.is_empty() {
+    let mut combined = if goals.is_empty() {
         actual.map_data(|d| d.map(|b| (Some(b.clone()), None)))
     } else {
         let goals = generate_multi_balance_account(
@@ -108,6 +138,20 @@ pub fn budget_report(
         )?;
         actual.merge(&goals)
     };
+    if let Some(own) = row_amounts {
+        for a in &mut combined.accounts {
+            let (mut change, mut balance) = (MixedAmount::null(), MixedAmount::null());
+            for (name, (c, b)) in &own {
+                if *a.name == **name || is_account_name_prefix_of(&a.name, name) {
+                    change = change + c;
+                    balance = balance + b;
+                }
+            }
+            if !spec.row_query.matches_row_amounts(&change, &balance) {
+                a.boring = true;
+            }
+        }
+    }
     Ok(generate_budget_report(&ropts, all_spans.as_ref(), combined))
 }
 
