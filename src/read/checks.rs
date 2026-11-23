@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::account::{account_leaf_name, lot_base_account};
+use crate::account::{account_leaf_name, is_account_name_prefix_of, lot_base_account};
 use crate::amount::Sym;
 use crate::amount::render::AmountFormat;
 use crate::model::errors::{
@@ -18,7 +18,7 @@ use crate::model::render::{
 use crate::model::{
     CONVERSION_POSTING_TAG, COST_POSTING_TAG, FEESPLIT_POSTING_TAG, GENERATED_POSTING_TAG,
     GENERATED_TRANSACTION_TAG, IMBALANCE_POSTING_TAG, Journal, LOT_PARENT_ASSERTION_TAG,
-    LOTSPLIT_POSTING_TAG, MODIFIED_TRANSACTION_TAG, Posting, Status, Transaction,
+    LOTSPLIT_POSTING_TAG, MODIFIED_TRANSACTION_TAG, Posting, SourcePos, Status, Transaction,
 };
 use crate::text::{chomp, is_space, show_string};
 
@@ -44,14 +44,39 @@ pub fn journal_check_accounts(j: &Journal) -> Result<(), String> {
                 continue;
             }
             let (f, l, ex) = posting_account_error_excerpt(t, p);
+            let advice = match out_of_scope_alias(j, acct) {
+                Some((alias, target, pos)) => format!(
+                    "\"{alias}\" is an alias of account \"{target}\", declared at {}:{},\n\
+                     but that alias does not apply here. An account alias affects only the entries after it\n\
+                     in the same file or its included files, until end of file or an end aliases directive.\n\
+                     Consider declaring the account before this entry (in this file or a file including it),\n\
+                     or writing the account's full name.\n",
+                    pos.file, pos.line
+                ),
+                None => {
+                    format!("Consider adding an account directive. Examples:\n\naccount {acct}\n")
+                }
+            };
             return Err(format!(
                 "{f}:{l}:\n{ex}\nStrict account checking is enabled, and\n\
-                 account \"{acct}\" has not been declared.\n\
-                 Consider adding an account directive. Examples:\n\naccount {acct}\n"
+                 account \"{acct}\" has not been declared.\n{advice}"
             ));
         }
     }
     Ok(())
+}
+
+/// The first alias: tag of a declared account which is this account name or
+/// its leading parts, with its account and where that was declared. Such an
+/// alias was not in effect at the posting, or it would have been applied.
+fn out_of_scope_alias<'a>(j: &'a Journal, acct: &str) -> Option<(&'a str, &'a str, &'a SourcePos)> {
+    j.declared_accounts.iter().find_map(|(target, info)| {
+        let tags = j.declared_account_tags.get(target)?;
+        let (_, alias) = tags.iter().find(|(n, alias)| {
+            n.to_lowercase() == "alias" && (alias == acct || is_account_name_prefix_of(alias, acct))
+        })?;
+        Some((&**alias, &**target, &info.pos))
+    })
 }
 
 /// Whether a posting is a lot disposal's gain posting (isGainPosting).

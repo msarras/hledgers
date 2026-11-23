@@ -45,7 +45,7 @@ balance/title.test
 balance/transpose.test
 balancesheet.test
 cashflow.test
-check-accounts.test:1-9
+check-accounts.test
 check-balanced.test
 check-commodities.test
 check-lots.test
