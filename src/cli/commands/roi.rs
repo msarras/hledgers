@@ -57,6 +57,12 @@ pub static MODE: Mode = Mode {
             "LO,HI",
             "look for the IRR between LO and HI percent a year, instead of between -100 and 999900",
         ),
+        Flag::new(
+            &["multiples"],
+            NONE,
+            "",
+            "also show the IRR for the period, what was put in and taken out, and their multiples (DPI, RVPI, TVPI)",
+        ),
     ],
     doc: crate::command_doc!("Roi"),
     ..Mode::DEFAULT
@@ -129,7 +135,9 @@ struct Roi<'a> {
 /// investment's transactions and postings; --pnl, the postings of its
 /// profits and losses (such as revaluations and fees) among them. With
 /// --cashflow, also the cash flows and value changes they are computed
-/// from.
+/// from. With --multiples, also the IRR for the period, the deposits and
+/// withdrawals apart, and for a period the investment starts in, their
+/// multiples.
 pub fn roi(opts: &CliOpts, j: &Journal) -> Result<String, String> {
     warn_if_large_multi_period_report(opts, j)?;
     let spec = &opts.spec;
@@ -261,17 +269,32 @@ pub fn roi(opts: &CliOpts, j: &Journal) -> Result<String, String> {
             ],
         )
     };
+    let single_line = |names: &[&str]| Header::Group(Line::SingleLine, leaves(names));
     let col_headers = Header::Group(
         Line::DoubleLine,
-        vec![
-            Header::Group(Line::SingleLine, leaves(&["Begin", "End"])),
-            Header::Group(
-                Line::SingleLine,
-                leaves(&["Value (begin)", "Cashflow", "Value (end)", "PnL"]),
-            ),
-            Header::Group(Line::SingleLine, leaves(&["IRR"])),
-            Header::Group(Line::SingleLine, leaves(&["TWR/period", "TWR/year"])),
-        ],
+        if opts.raw.bool("multiples") {
+            vec![
+                single_line(&["Begin", "End"]),
+                single_line(&[
+                    "Value (begin)",
+                    "Contributed",
+                    "Distributed",
+                    "Cashflow",
+                    "Value (end)",
+                    "PnL",
+                ]),
+                single_line(&["IRR/period", "IRR/year"]),
+                single_line(&["TWR/period", "TWR/year"]),
+                single_line(&["DPI", "RVPI", "TVPI"]),
+            ]
+        } else {
+            vec![
+                single_line(&["Begin", "End"]),
+                single_line(&["Value (begin)", "Cashflow", "Value (end)", "PnL"]),
+                single_line(&["IRR"]),
+                single_line(&["TWR/period", "TWR/year"]),
+            ]
+        },
     );
     let table = Table {
         row_headers,
@@ -637,7 +660,14 @@ impl Roi<'_> {
     /// of the calculation; an error if the period has several commodities
     /// (processSpan).
     /// A period's --cashflow details, its row, and why its rates that show
-    /// as error could not be computed.
+    /// as error could not be computed. With --multiples the row also has
+    /// the deposits (Contributed) and withdrawals (Distributed) that
+    /// Cashflow nets, each transaction's on a day counting as one or the
+    /// other; the IRR compounded over the period's length, as the TWR is
+    /// annualised; and, if the investment is worth nothing at the start,
+    /// so that the row covers it since its inception, and something was
+    /// put in, the multiples of that: the withdrawals (DPI), the value at
+    /// the end (RVPI), and both (TVPI).
     fn process_span(
         &self,
         opts: &CliOpts,
@@ -734,17 +764,53 @@ impl Roi<'_> {
                 Some(format!("{b} - {last_day}, {what}:\n{}", reason.join("\n")))
             })
             .collect();
-        let row = vec![
+        let multiples = opts.raw.bool("multiples");
+        let mut row = vec![
             b.to_string(),
             last_day.to_string(),
             self.show(&span.value_before),
+        ];
+        let (mut contributed, mut distributed) = (MixedAmount::null(), MixedAmount::null());
+        if multiples {
+            for (_, m) in &span.cash_flow {
+                if un_mix(m)?.is_negative() {
+                    contributed = &contributed - m;
+                } else {
+                    distributed = &distributed + m;
+                }
+            }
+            row.extend([self.show(&contributed), self.show(&distributed)]);
+        }
+        row.extend([
             self.show(&cash_flow_amount),
             self.show(&span.value_after),
             self.show(&(&span.value_after - &(&span.value_before + &cash_flow_amount))),
+        ]);
+        if multiples {
+            let years = e.diff_days(b) as f64 / 365.25;
+            let period = |r: &f64| 100.0 * ((1.0 + r / 100.0).powf(years) - 1.0);
+            row.push(percent(irr.as_ref().ok().map(period)));
+        }
+        row.extend([
             percent(irr.ok()),
             percent(twr.as_ref().ok().map(|(period, _)| *period)),
             percent(twr.as_ref().ok().map(|(_, annualized)| *annualized)),
-        ];
+        ]);
+        if multiples {
+            let paid_in = un_mix(&contributed)?.to_f64();
+            let since_inception = span.value_before.is_zero() && paid_in != 0.0;
+            let (out, left) = (
+                un_mix(&distributed)?.to_f64(),
+                un_mix(&span.value_after)?.to_f64(),
+            );
+            row.extend([out, left, out + left].map(|x| {
+                if since_inception {
+                    format!("{}x", show_ffloat(2, x / paid_in))
+                } else {
+                    String::new()
+                }
+            }));
+        }
         Ok((irr_details + &twr_details, row, errors))
     }
 

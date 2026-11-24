@@ -72,3 +72,94 @@ $ hledger -f - roi --investment invest --bracket=50,10
 >2
 hledger: Error: --bracket should be LO,HI, two annual rates in percent, LO at least -100 and less than HI, but is "50,10" (use -h to see usage)
 >=1
+
+# ** 5. --multiples adds the IRR for the period, what was put in
+# (Contributed) and taken out (Distributed), and the multiples of what was put
+# in: what was taken out (DPI), the value at the end (RVPI), and both (TVPI).
+# The journal and the figures are those of hledger issue 2750.
+<
+commodity $0.00
+
+2022-01-01 Contribution
+    assets:fund       $100.00
+    assets:cash      $-100.00
+
+2022-12-31 Valuation
+    assets:fund       $100.00
+    equity:valuation $-100.00
+
+2023-01-01 Contribution
+    assets:fund       $100.00
+    assets:cash      $-100.00
+
+2023-07-01 Distribution
+    assets:cash        $60.00
+    assets:fund       $-60.00
+
+2023-12-31 Valuation
+    assets:fund       $120.00
+    equity:valuation $-120.00
+
+$ hledger -f - roi --investment assets:fund --pnl equity:valuation -b 2022-01-01 -e 2024-01-01 --multiples
++---++------------+------------++---------------+-------------+-------------+----------+-------------+---------++------------+----------++------------+----------++-------+-------+-------+
+|   ||      Begin |        End || Value (begin) | Contributed | Distributed | Cashflow | Value (end) |     PnL || IRR/period | IRR/year || TWR/period | TWR/year ||   DPI |  RVPI |  TVPI |
++===++============+============++===============+=============+=============+==========+=============+=========++============+==========++============+==========++=======+=======+=======+
+| 1 || 2022-01-01 | 2023-12-31 ||             0 |     $200.00 |      $60.00 |  $140.00 |     $360.00 | $220.00 ||    172.23% |   65.05% ||    200.00% |   73.27% || 0.30x | 1.80x | 2.10x |
++---++------------+------------++---------------+-------------+-------------+----------+-------------+---------++------------+----------++------------+----------++-------+-------+-------+
+
+>=0
+
+# ** 6. The multiples are shown for a period the investment is worth nothing
+# at the start of, which covers it since its inception: not for a later one.
+<
+commodity $0.00
+
+2022-01-01 Contribution
+    assets:fund       $100.00
+    assets:cash      $-100.00
+
+2022-12-31 Valuation
+    assets:fund       $100.00
+    equity:valuation $-100.00
+
+2023-01-01 Contribution
+    assets:fund       $100.00
+    assets:cash      $-100.00
+
+2023-07-01 Distribution
+    assets:cash        $60.00
+    assets:fund       $-60.00
+
+2023-12-31 Valuation
+    assets:fund       $120.00
+    equity:valuation $-120.00
+
+$ hledger -f - roi --investment assets:fund --pnl equity:valuation -b 2022-01-01 -e 2024-01-01 --multiples -Y
++-------++------------+------------++---------------+-------------+-------------+----------+-------------+---------++------------+----------++------------+----------++-------+-------+-------+
+|       ||      Begin |        End || Value (begin) | Contributed | Distributed | Cashflow | Value (end) |     PnL || IRR/period | IRR/year || TWR/period | TWR/year ||   DPI |  RVPI |  TVPI |
++=======++============+============++===============+=============+=============+==========+=============+=========++============+==========++============+==========++=======+=======+=======+
+|     1 || 2022-01-01 | 2022-12-31 ||             0 |     $100.00 |           0 |  $100.00 |     $200.00 | $100.00 ||    100.00% |  100.09% ||    100.00% |  100.09% || 0.00x | 2.00x | 2.00x |
+|     2 || 2023-01-01 | 2023-12-31 ||       $200.00 |     $100.00 |      $60.00 |   $40.00 |     $360.00 | $120.00 ||     44.04% |   44.08% ||     50.00% |   50.04% ||       |       |       |
++-------++------------+------------++---------------+-------------+-------------+----------+-------------+---------++------------+----------++------------+----------++-------+-------+-------+
+| Total || 2022-01-01 | 2023-12-31 ||             0 |     $200.00 |      $60.00 |  $140.00 |     $360.00 | $220.00 ||    172.23% |   65.05% ||    200.00% |   73.27% || 0.30x | 1.80x | 2.10x |
++-------++------------+------------++---------------+-------------+-------------+----------+-------------+---------++------------+----------++------------+----------++-------+-------+-------+
+
+>=0
+
+# ** 7. The IRR for the period is the annual one compounded over the period's
+# length, so it needs the annual one to be found.
+<
+2025-01-01 buy
+    assets:invest   100 A @ $1
+    assets:bank
+
+P 2025-01-05 A $1.15
+
+$ hledger -f - roi --investment invest -b 2025-01-01 -e 2025-01-06 --value=end,$ --multiples --bracket=-100,10000000
++---++------------+------------++---------------+-------------+-------------+----------+-------------+--------++------------+-------------++------------+-------------++-------+-------+-------+
+|   ||      Begin |        End || Value (begin) | Contributed | Distributed | Cashflow | Value (end) |    PnL || IRR/period |    IRR/year || TWR/period |    TWR/year ||   DPI |  RVPI |  TVPI |
++===++============+============++===============+=============+=============+==========+=============+========++============+=============++============+=============++=======+=======+=======+
+| 1 || 2025-01-01 | 2025-01-05 ||             0 |     $100.00 |           0 |  $100.00 |     $115.00 | $15.00 ||     15.00% | 2716196.90% ||     15.00% | 2716196.90% || 0.00x | 1.15x | 1.15x |
++---++------------+------------++---------------+-------------+-------------+----------+-------------+--------++------------+-------------++------------+-------------++-------+-------+-------+
+
+>=0
