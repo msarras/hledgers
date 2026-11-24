@@ -7,7 +7,10 @@ use std::borrow::Cow;
 
 use crate::account::AccountName;
 use crate::amount::{CommodityStyles, MixedAmount};
-use crate::dates::{DateSpan, Day};
+use crate::dates::{
+    DateSpan, Day, Interval, Period, group_by_date_span, maybe_day_partition_to_date_spans,
+    null_date,
+};
 use crate::decimal::Decimal;
 use crate::model::{Journal, Posting, PostingRef, Transaction};
 use crate::query::Query;
@@ -21,7 +24,12 @@ use crate::reports::postings::{register_running_calculation, sum_postings};
 /// dated at its register date; whether it posts to more than one other
 /// account; the other accounts (or if none, the account's, or with no
 /// account, all); the amount it posts to the account; and the running
-/// total, balance or average after it.
+/// total, balance or average after it. With a report interval a line
+/// summarises a report period's transactions, as a postings report's
+/// summary posting does: its transactions are empty ones dated at the
+/// period's start, the second with the postings of all of them as seen
+/// from the account; the other accounts are theirs, without repeats; the
+/// amount is their sum (hledger issue 1937; upstream ignores the interval).
 #[derive(Clone, Debug)]
 pub struct AccountTransactionsReportItem {
     pub txn: Transaction,
@@ -30,6 +38,8 @@ pub struct AccountTransactionsReportItem {
     pub other_accounts: Vec<AccountName>,
     pub amount: MixedAmount,
     pub balance: MixedAmount,
+    /// The report period a summary line covers.
+    pub period: Option<Period>,
 }
 
 impl AccountTransactionsReportItem {
@@ -52,7 +62,10 @@ impl AccountTransactionsReportItem {
 /// and `balance:` terms do not match are left out, still counting in the
 /// running total. A depth limit is ignored;
 /// cur: and amt: terms select parts of amounts before valuation
-/// (accountTransactionsReportWithStart). The account query may instead be
+/// (accountTransactionsReportWithStart). With a report interval, each
+/// report period's transactions are one line, the running calculation and
+/// the `change:` and `balance:` terms applying to these lines; a period
+/// with none has a line only with --empty. The account query may instead be
 /// the error of finding no account, which is returned only if a posting
 /// needs it to be matched against, as upstream's lazy one would be.
 pub fn account_transactions_report(
@@ -176,11 +189,8 @@ pub fn account_transactions_report(
     // the most recent first, the later of a day's first, for an accurate
     // starting balance
     dated.sort_by(|(d1, t1), (d2, t2)| d2.cmp(d1).then(t2.index.cmp(&t1.index)));
-    // the running calculation goes from the oldest (mapAccumR)
-    let running = register_running_calculation(ropts);
+    // each transaction as the account sees it, from the oldest
     let mut items = Vec::new();
-    let (mut i, mut bal) = (start_num, start_bal.clone());
-    let mut real_bal = real_start;
     for (d, t) in dated.into_iter().rev() {
         let acct_txn = filter_transaction_postings_extra(&types, &reportq, &t);
         if acct_txn.postings.is_empty() {
@@ -209,14 +219,6 @@ pub fn account_transactions_report(
         } else {
             sum_postings(this.iter().copied())
         };
-        bal = running(i, bal, &amount);
-        i += 1;
-        if let Some(b) = &mut real_bal {
-            *b = std::mem::take(b) + &amount;
-        }
-        if !row_query.matches_row_amounts(&amount, real_bal.as_ref().unwrap_or(&amount)) {
-            continue;
-        }
         let split = other_names.len() > 1;
         items.push(AccountTransactionsReportItem {
             acct_txn: Transaction {
@@ -227,11 +229,68 @@ pub fn account_transactions_report(
             split,
             other_accounts,
             amount,
-            balance: bal.clone(),
+            balance: MixedAmount::null(),
+            period: None,
         });
     }
+    if ropts.interval != Interval::NoInterval {
+        let (_, periods) = spec.report_span_both_dates(j)?;
+        let colspans = maybe_day_partition_to_date_spans(periods.as_ref());
+        items = group_by_date_span(ropts.empty, |i| i.acct_txn.date, &colspans, items)
+            .into_iter()
+            .filter(|(_, group)| ropts.empty || !group.is_empty())
+            .map(|(span, group)| summarise_items(span, group))
+            .collect();
+    }
+    // the running calculation goes from the oldest (mapAccumR)
+    let running = register_running_calculation(ropts);
+    let (mut i, mut bal) = (start_num, start_bal.clone());
+    let mut real_bal = real_start;
+    items.retain_mut(|item| {
+        bal = running(i, std::mem::take(&mut bal), &item.amount);
+        i += 1;
+        if let Some(b) = &mut real_bal {
+            *b = std::mem::take(b) + &item.amount;
+        }
+        item.balance = bal.clone();
+        row_query.matches_row_amounts(&item.amount, real_bal.as_ref().unwrap_or(&item.amount))
+    });
     items.reverse();
     Ok((start_bal, items))
+}
+
+/// A report period's lines as one summary line, in their order.
+fn summarise_items(
+    span: DateSpan,
+    group: Vec<AccountTransactionsReportItem>,
+) -> AccountTransactionsReportItem {
+    let start = (span.start())
+        .or_else(|| group.first().map(|i| i.acct_txn.date))
+        .unwrap_or_else(null_date);
+    let empty = || Transaction {
+        date: start,
+        ..Transaction::default()
+    };
+    let mut summary = AccountTransactionsReportItem {
+        txn: empty(),
+        acct_txn: empty(),
+        split: false,
+        other_accounts: Vec::new(),
+        amount: MixedAmount::null(),
+        balance: MixedAmount::null(),
+        period: Some(span.as_period()),
+    };
+    for i in group {
+        for a in i.other_accounts {
+            if !summary.other_accounts.contains(&a) {
+                summary.other_accounts.push(a);
+            }
+        }
+        summary.acct_txn.postings.extend(i.acct_txn.postings);
+        summary.amount = std::mem::take(&mut summary.amount) + &i.amount;
+    }
+    summary.split = summary.other_accounts.len() > 1;
+    summary
 }
 
 /// The transaction with just the postings the query matches

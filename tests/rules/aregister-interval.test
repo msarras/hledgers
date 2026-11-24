@@ -1,0 +1,422 @@
+# * aregister with a report interval: this repo's extension, not upstream's
+
+# ** 1. Without a report interval, a line per transaction.
+<
+2024-12-20 opening
+    assets:bank:checking      $1000
+    equity:opening
+
+2025-01-05 salary
+    assets:bank:checking      $2000
+    income:salary
+
+2025-01-10 groceries
+    expenses:food               $50
+    assets:bank:checking
+
+2025-01-25 rent
+    expenses:rent              $800
+    assets:bank:checking
+
+2025-02-03 groceries
+    expenses:food               $70
+    assets:bank:savings        $100
+    assets:bank:checking
+
+2025-04-15 refund and fee
+    assets:bank:checking        $20
+    expenses:fees               $-20
+
+$ hledger -f - areg checking
+Transactions in assets:bank:checking and subaccounts:
+2024-12-20 opening              eq:opening                   $1000         $1000
+2025-01-05 salary               in:salary                    $2000         $3000
+2025-01-10 groceries            ex:food                       $-50         $2950
+2025-01-25 rent                 ex:rent                      $-800         $2150
+2025-02-03 groceries            ex:food, as:ba:sav..         $-170         $1980
+2025-04-15 refund and fee       ex:fees                        $20         $2000
+>=0
+
+# ** 2. With one, a line per report period that has transactions, as register
+# shows summary postings: the period, the other accounts of its transactions,
+# its change, and the balance at its end. hledger ignores the interval (its
+# issue 1937).
+<
+2024-12-20 opening
+    assets:bank:checking      $1000
+    equity:opening
+
+2025-01-05 salary
+    assets:bank:checking      $2000
+    income:salary
+
+2025-01-10 groceries
+    expenses:food               $50
+    assets:bank:checking
+
+2025-01-25 rent
+    expenses:rent              $800
+    assets:bank:checking
+
+2025-02-03 groceries
+    expenses:food               $70
+    assets:bank:savings        $100
+    assets:bank:checking
+
+2025-04-15 refund and fee
+    assets:bank:checking        $20
+    expenses:fees               $-20
+
+$ hledger -f - areg checking -M
+Transactions in assets:bank:checking and subaccounts:
+2024-12   eq:opening                                         $1000         $1000
+2025-01   in:salary, ex:food, ex:rent                        $1150         $2150
+2025-02   ex:food, as:ba:savings                             $-170         $1980
+2025-04   ex:fees                                              $20         $2000
+>=0
+
+# ** 3. The changes and balances are those register -H shows for the account.
+<
+2024-12-20 opening
+    assets:bank:checking      $1000
+    equity:opening
+
+2025-01-05 salary
+    assets:bank:checking      $2000
+    income:salary
+
+2025-01-10 groceries
+    expenses:food               $50
+    assets:bank:checking
+
+2025-01-25 rent
+    expenses:rent              $800
+    assets:bank:checking
+
+2025-02-03 groceries
+    expenses:food               $70
+    assets:bank:savings        $100
+    assets:bank:checking
+
+2025-04-15 refund and fee
+    assets:bank:checking        $20
+    expenses:fees               $-20
+
+$ hledger -f - reg checking -M -H
+2024-12   assets:bank:checking                               $1000         $1000
+2025-01   assets:bank:checking                               $1150         $2150
+2025-02   assets:bank:checking                               $-170         $1980
+2025-04   assets:bank:checking                                 $20         $2000
+>=0
+
+# ** 4. --empty also shows the periods with no transactions.
+<
+2024-12-20 opening
+    assets:bank:checking      $1000
+    equity:opening
+
+2025-01-05 salary
+    assets:bank:checking      $2000
+    income:salary
+
+2025-01-10 groceries
+    expenses:food               $50
+    assets:bank:checking
+
+2025-01-25 rent
+    expenses:rent              $800
+    assets:bank:checking
+
+2025-02-03 groceries
+    expenses:food               $70
+    assets:bank:savings        $100
+    assets:bank:checking
+
+2025-04-15 refund and fee
+    assets:bank:checking        $20
+    expenses:fees               $-20
+
+$ hledger -f - areg checking -M -E
+Transactions in assets:bank:checking and subaccounts:
+2024-12   eq:opening                                         $1000         $1000
+2025-01   in:salary, ex:food, ex:rent                        $1150         $2150
+2025-02   ex:food, as:ba:savings                             $-170         $1980
+2025-03                                                          0         $1980
+2025-04   ex:fees                                              $20         $2000
+>=0
+
+# ** 5. With a start date the periods start on it, as register's do.
+<
+2024-12-20 opening
+    assets:bank:checking      $1000
+    equity:opening
+
+2025-01-05 salary
+    assets:bank:checking      $2000
+    income:salary
+
+2025-01-10 groceries
+    expenses:food               $50
+    assets:bank:checking
+
+2025-01-25 rent
+    expenses:rent              $800
+    assets:bank:checking
+
+2025-02-03 groceries
+    expenses:food               $70
+    assets:bank:savings        $100
+    assets:bank:checking
+
+2025-04-15 refund and fee
+    assets:bank:checking        $20
+    expenses:fees               $-20
+
+$ hledger -f - areg checking -Q -b 2025-01-10
+Transactions in assets:bank:checking and subaccounts:
+2025-01-10..2025-04-09   ex:food, ex:rent, as:ba:s..        $-1020         $1980
+2025-04-10..2025-07-09   ex:fees                               $20         $2000
+>=0
+
+# ** 6. --matched shows the accounts matched in each period.
+<
+2024-12-20 opening
+    assets:bank:checking      $1000
+    equity:opening
+
+2025-01-05 salary
+    assets:bank:checking      $2000
+    income:salary
+
+2025-01-10 groceries
+    expenses:food               $50
+    assets:bank:checking
+
+2025-01-25 rent
+    expenses:rent              $800
+    assets:bank:checking
+
+2025-02-03 groceries
+    expenses:food               $70
+    assets:bank:savings        $100
+    assets:bank:checking
+
+2025-04-15 refund and fee
+    assets:bank:checking        $20
+    expenses:fees               $-20
+
+$ hledger -f - areg assets:bank -M --matched
+Transactions in assets:bank and subaccounts:
+2024-12   as:ba:checking                                     $1000         $1000
+2025-01   as:ba:checking                                     $1150         $2150
+2025-02   as:ba:savings, as:ba:checking                       $-70         $2080
+2025-04   as:ba:checking                                       $20         $2100
+>=0
+
+# ** 7. change: and balance: terms test each period's change and the balance
+# at its end.
+<
+2024-12-20 opening
+    assets:bank:checking      $1000
+    equity:opening
+
+2025-01-05 salary
+    assets:bank:checking      $2000
+    income:salary
+
+2025-01-10 groceries
+    expenses:food               $50
+    assets:bank:checking
+
+2025-01-25 rent
+    expenses:rent              $800
+    assets:bank:checking
+
+2025-02-03 groceries
+    expenses:food               $70
+    assets:bank:savings        $100
+    assets:bank:checking
+
+2025-04-15 refund and fee
+    assets:bank:checking        $20
+    expenses:fees               $-20
+
+$ hledger -f - areg checking -M 'change:<0'
+Transactions in assets:bank:checking and subaccounts:
+2025-02   ex:food, as:ba:savings                             $-170         $1980
+>=0
+
+# ** 8.
+<
+2024-12-20 opening
+    assets:bank:checking      $1000
+    equity:opening
+
+2025-01-05 salary
+    assets:bank:checking      $2000
+    income:salary
+
+2025-01-10 groceries
+    expenses:food               $50
+    assets:bank:checking
+
+2025-01-25 rent
+    expenses:rent              $800
+    assets:bank:checking
+
+2025-02-03 groceries
+    expenses:food               $70
+    assets:bank:savings        $100
+    assets:bank:checking
+
+2025-04-15 refund and fee
+    assets:bank:checking        $20
+    expenses:fees               $-20
+
+$ hledger -f - areg checking -M 'balance:>2000'
+Transactions in assets:bank:checking and subaccounts:
+2025-01   in:salary, ex:food, ex:rent                        $1150         $2150
+>=0
+
+# ** 9. --average is the running average of the periods' changes.
+<
+2024-12-20 opening
+    assets:bank:checking      $1000
+    equity:opening
+
+2025-01-05 salary
+    assets:bank:checking      $2000
+    income:salary
+
+2025-01-10 groceries
+    expenses:food               $50
+    assets:bank:checking
+
+2025-01-25 rent
+    expenses:rent              $800
+    assets:bank:checking
+
+2025-02-03 groceries
+    expenses:food               $70
+    assets:bank:savings        $100
+    assets:bank:checking
+
+2025-04-15 refund and fee
+    assets:bank:checking        $20
+    expenses:fees               $-20
+
+$ hledger -f - areg checking -M -A
+Transactions in assets:bank:checking and subaccounts:
+2024-12   eq:opening                                         $1000         $1000
+2025-01   in:salary, ex:food, ex:rent                        $1150         $1075
+2025-02   ex:food, as:ba:savings                             $-170          $660
+2025-03                                                          0          $495
+2025-04   ex:fees                                              $20          $400
+>=0
+
+# ** 10. As csv a line has no transaction number, code or description, and the
+# date its period starts on, or with --period-titles=dates the period.
+<
+2024-12-20 opening
+    assets:bank:checking      $1000
+    equity:opening
+
+2025-01-05 salary
+    assets:bank:checking      $2000
+    income:salary
+
+2025-01-10 groceries
+    expenses:food               $50
+    assets:bank:checking
+
+2025-01-25 rent
+    expenses:rent              $800
+    assets:bank:checking
+
+2025-02-03 groceries
+    expenses:food               $70
+    assets:bank:savings        $100
+    assets:bank:checking
+
+2025-04-15 refund and fee
+    assets:bank:checking        $20
+    expenses:fees               $-20
+
+$ hledger -f - areg checking -M -O csv
+"txnidx","date","code","description","otheraccounts","amount","balance"
+"0","2024-12-01","","","equity:opening","$1000","$1000"
+"0","2025-01-01","","","income:salary, expenses:food, expenses:rent","$1150","$2150"
+"0","2025-02-01","","","expenses:food, assets:bank:savings","$-170","$1980"
+"0","2025-04-01","","","expenses:fees","$20","$2000"
+>=0
+
+# ** 11.
+<
+2024-12-20 opening
+    assets:bank:checking      $1000
+    equity:opening
+
+2025-01-05 salary
+    assets:bank:checking      $2000
+    income:salary
+
+2025-01-10 groceries
+    expenses:food               $50
+    assets:bank:checking
+
+2025-01-25 rent
+    expenses:rent              $800
+    assets:bank:checking
+
+2025-02-03 groceries
+    expenses:food               $70
+    assets:bank:savings        $100
+    assets:bank:checking
+
+2025-04-15 refund and fee
+    assets:bank:checking        $20
+    expenses:fees               $-20
+
+$ hledger -f - areg checking -M -O csv --period-titles=dates
+"txnidx","date","code","description","otheraccounts","amount","balance"
+"0","2024-12-01..2024-12-31","","","equity:opening","$1000","$1000"
+"0","2025-01-01..2025-01-31","","","income:salary, expenses:food, expenses:rent","$1150","$2150"
+"0","2025-02-01..2025-02-28","","","expenses:food, assets:bank:savings","$-170","$1980"
+"0","2025-04-01..2025-04-30","","","expenses:fees","$20","$2000"
+>=0
+
+# ** 12. A chart has a row per period, the balance on its last day.
+<
+2024-12-20 opening
+    assets:bank:checking      $1000
+    equity:opening
+
+2025-01-05 salary
+    assets:bank:checking      $2000
+    income:salary
+
+2025-01-10 groceries
+    expenses:food               $50
+    assets:bank:checking
+
+2025-01-25 rent
+    expenses:rent              $800
+    assets:bank:checking
+
+2025-02-03 groceries
+    expenses:food               $70
+    assets:bank:savings        $100
+    assets:bank:checking
+
+2025-04-15 refund and fee
+    assets:bank:checking        $20
+    expenses:fees               $-20
+
+$ hledger -f - areg checking -M --chart
+Transactions in assets:bank:checking and subaccounts:
+
+2024-12-31  $1000  ████████████████████████████▍
+2025-01-31  $2150  █████████████████████████████████████████████████████████████
+2025-02-28  $1980  ████████████████████████████████████████████████████████▏
+2025-04-30  $2000  ████████████████████████████████████████████████████████▊
+>=0

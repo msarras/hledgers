@@ -24,7 +24,7 @@ use crate::read::finalise::journal_account_names;
 use crate::reports::account_txns::{
     AccountTransactionsReportItem, account_transactions_report, transaction_register_date,
 };
-use crate::reports::opts::{BalanceAccumulation, ReportOpts, ReportSpec};
+use crate::reports::opts::{BalanceAccumulation, PeriodTitles, ReportOpts, ReportSpec};
 use crate::write::csv::print_delimited;
 use crate::write::fods::print_fods;
 use crate::write::html::{escape, format_row, format_title, stylesheet, table_style};
@@ -76,7 +76,9 @@ struct Aregister<'a> {
 /// expression), filtered by the other arguments, with the account's
 /// historical running balance by default; depth limits ignored; with
 /// --average, the running average change, over the report period unless
-/// --historical, zero changes included.
+/// --historical, zero changes included. With a report interval, a line
+/// per report period, as register shows summary postings: the period, the
+/// other accounts, the period's change and the balance at its end.
 pub fn aregister(opts: &CliOpts, j: &Journal) -> Result<String, String> {
     let help = "aregister needs an ACCTPAT argument to select an account";
     let mut args = opts.raw.args();
@@ -143,8 +145,16 @@ pub fn aregister(opts: &CliOpts, j: &Journal) -> Result<String, String> {
         let title = ar.title()?;
         let types = |a: &str| j.account_type(a);
         let no_types = |_: &str| None;
-        let date = |t: &crate::model::Transaction| {
-            transaction_register_date(&no_types, spec.opts.date2, ar.reportq, ar.thisacctq, t)
+        // a period's balance is the one at its end
+        let date = |i: &AccountTransactionsReportItem| match i.period {
+            Some(per) => (per.as_date_span().end()).map_or(i.txn.date, |e| e.add_days(-1)),
+            None => transaction_register_date(
+                &no_types,
+                spec.opts.date2,
+                ar.reportq,
+                ar.thisacctq,
+                &i.txn,
+            ),
         };
         let chart = account_transactions_report_as_chart(&types, &title, acct, &date, &items);
         return render_chart(opts, chart, || ar.as_html(&items));
@@ -270,13 +280,21 @@ impl Aregister<'_> {
             |i| &i.amount,
             |i| &i.balance,
             |widths, i, amt, bal| {
-                let cols = register_columns(widths, 10, true);
+                // a summary line has its period for a date, and no description
+                let (date_width, date) = match (i.period, self.opts.spec.opts.period_titles) {
+                    (None, _) => (10, self.date(&i.txn).to_string()),
+                    (Some(per), PeriodTitles::Dates) => (22, per.as_date_span().show_full()),
+                    (Some(per), PeriodTitles::Compact) => {
+                        (per.text_width() as isize, per.to_string())
+                    }
+                };
+                let cols = register_columns(widths, date_width, i.period.is_none());
                 let accts: Vec<String> = (self.item_account_names(i).iter())
                     .map(|a| account_name_drop(drop, &account_summarised_name(a)))
                     .collect();
                 register_line(
                     &cols,
-                    &self.date(&i.txn).to_string(),
+                    &date,
                     &i.txn.description,
                     &accts.join(", "),
                     amt,
@@ -359,8 +377,9 @@ impl Aregister<'_> {
     }
 
     /// An item as a row: with `internals`, the transaction's number and
-    /// code; its date, description, the accounts, the change and the
-    /// balance (accountTransactionsReportItemAsRecord).
+    /// code; its date (a summary line's period, with --period-titles=dates),
+    /// description, the accounts, the change and the balance
+    /// (accountTransactionsReportItemAsRecord).
     fn item_as_record(
         &self,
         fmt: &AmountFormat,
@@ -372,9 +391,12 @@ impl Aregister<'_> {
         let accts: Vec<String> = (self.item_account_names(i).iter())
             .map(|a| account_name_drop(drop, a))
             .collect();
-        let date = spr::Cell {
-            typ: CellType::Date,
-            ..spr::Cell::new(self.date(t).to_string())
+        let date = match (i.period, self.opts.spec.opts.period_titles) {
+            (Some(per), PeriodTitles::Dates) => spr::Cell::new(per.as_date_span().show_full()),
+            _ => spr::Cell {
+                typ: CellType::Date,
+                ..spr::Cell::new(self.date(t).to_string())
+            },
         };
         let amount = |m| cell_from_mixed_amount(fmt, "amount", m).into_text();
         let mut row = Vec::new();

@@ -13,7 +13,7 @@ use crate::cli::opts::{CliOpts, OUTPUT_FORMATS};
 use crate::dates::{DateSpan, Day, Period};
 use crate::decimal::Decimal;
 use crate::i18n::Translations;
-use crate::model::{Commodity, Posting, SourcePos, Transaction};
+use crate::model::{Commodity, Posting, SourcePos};
 use crate::read::amount::{AmountCtx, parse_amount_with};
 use crate::reports::account_txns::AccountTransactionsReportItem;
 use crate::reports::opts::{BalanceAccumulation, ReportOpts, report_period_name};
@@ -526,13 +526,13 @@ type Section = (
 
 /// An account register's chart (accountTransactionsReportAsChart): the
 /// balance (or running total or average) after each transaction, as a line
-/// by the transaction's register date; a panel per commodity, most used
-/// first.
+/// by the transaction's register date, which `item_date` gives; a panel
+/// per commodity, most used first.
 pub fn account_transactions_report_as_chart(
     account_type: &dyn Fn(&str) -> Option<AccountType>,
     title: &str,
     acct: &str,
-    txn_date: &dyn Fn(&Transaction) -> Day,
+    item_date: &dyn Fn(&AccountTransactionsReportItem) -> Day,
     items: &[AccountTransactionsReportItem],
 ) -> Chart {
     let bals: Vec<&MixedAmount> = items.iter().map(|i| &i.balance).collect();
@@ -562,7 +562,7 @@ pub fn account_transactions_report_as_chart(
     };
     Chart {
         title: title.to_string(),
-        x_axis: XAxis::Dates(items.iter().map(|i| txn_date(&i.txn)).collect()),
+        x_axis: XAxis::Dates(items.iter().map(item_date).collect()),
         panels: commodities_by_use(&bals).into_iter().map(panel).collect(),
     }
 }
