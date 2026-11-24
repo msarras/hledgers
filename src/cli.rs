@@ -37,7 +37,14 @@ pub fn run(args: impl Iterator<Item = OsString>) -> i32 {
                 eprint!("{progname}: Error: {flag} requires a value\n\n");
                 return 1;
             }
-            crate::console::print_error(&progname, crate::console::color_option(&args), &msg);
+            // each of an error's messages, an empty line between them
+            let color = crate::console::color_option(&args);
+            for (i, m) in crate::console::error_messages(&msg).enumerate() {
+                if i > 0 {
+                    eprintln!();
+                }
+                crate::console::print_error(&progname, color, m);
+            }
             1
         }
     }

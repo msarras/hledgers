@@ -1,7 +1,9 @@
 //! Extra checks of a finalised journal (Hledger.Data.JournalChecks and its
 //! Ordereddates and Uniqueleafnames modules): some done with `--strict`,
-//! the others when named to the check command. Each returns the first
-//! problem's message, with an excerpt.
+//! the others when named to the check command. Most return their problems'
+//! messages, each with an excerpt: the first, which is upstream's error,
+//! or with `all` every one, a name that is the problem reported where it
+//! first appears (hledger issue 2203).
 
 use std::collections::BTreeSet;
 
@@ -26,21 +28,28 @@ use crate::text::{chomp, is_space, show_string};
 /// accounts; balancing without inferred costs happens when reading
 /// (journalStrictChecks).
 pub fn journal_strict_checks(j: &Journal) -> Result<(), String> {
-    journal_check_commodities(j)?;
-    journal_check_accounts(j)
+    first_problem(journal_check_commodities(j, false))?;
+    first_problem(journal_check_accounts(j, false))
+}
+
+/// A check's result, from the problems it found: the first is the error.
+fn first_problem(problems: Vec<String>) -> Result<(), String> {
+    problems.into_iter().next().map_or(Ok(()), Err)
 }
 
 /// Every posting's account has been declared, except postings hledger
 /// generated to an account it chose (journalCheckAccounts).
-pub fn journal_check_accounts(j: &Journal) -> Result<(), String> {
+pub fn journal_check_accounts(j: &Journal, all: bool) -> Vec<String> {
     let declared: BTreeSet<&str> = j.declared_account_names().map(|a| &**a).collect();
+    let mut problems = Vec::new();
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
     for t in &j.txns {
         for p in &t.postings {
             let generated_account = p.has_tag(IMBALANCE_POSTING_TAG)
                 || (p.has_tag(GENERATED_POSTING_TAG)
                     && (p.has_tag(CONVERSION_POSTING_TAG) || is_gain_posting(p)));
             let acct = lot_base_account(&p.account);
-            if generated_account || declared.contains(acct) {
+            if generated_account || declared.contains(acct) || !seen.insert(acct) {
                 continue;
             }
             let (f, l, ex) = posting_account_error_excerpt(t, p);
@@ -57,13 +66,16 @@ pub fn journal_check_accounts(j: &Journal) -> Result<(), String> {
                     format!("Consider adding an account directive. Examples:\n\naccount {acct}\n")
                 }
             };
-            return Err(format!(
+            problems.push(format!(
                 "{f}:{l}:\n{ex}\nStrict account checking is enabled, and\n\
                  account \"{acct}\" has not been declared.\n{advice}"
             ));
+            if !all {
+                return problems;
+            }
         }
     }
-    Ok(())
+    problems
 }
 
 /// The first alias: tag of a declared account which is this account name or
@@ -123,8 +135,10 @@ pub fn journal_undeclared_commodities(j: &Journal) -> Vec<Sym> {
 
 /// Every commodity used in P directives and postings has been declared,
 /// or is an alias of a declared one (journalCheckCommodities).
-pub fn journal_check_commodities(j: &Journal) -> Result<(), String> {
+pub fn journal_check_commodities(j: &Journal, all: bool) -> Vec<String> {
     let declared = commodities_and_aliases(j);
+    let mut problems = Vec::new();
+    let mut seen: BTreeSet<&Sym> = BTreeSet::new();
     let error = |(f, l, ex): (String, usize, String), comm: &str| {
         format!(
             "{f}:{l}:\n{ex}\nStrict commodity checking is enabled, and\n\
@@ -135,21 +149,28 @@ pub fn journal_check_commodities(j: &Journal) -> Result<(), String> {
         )
     };
     for pd in &j.price_directives {
-        if let Some(c) = [&pd.commodity, &pd.amount.commodity]
-            .into_iter()
-            .find(|c| !declared.contains(c))
-        {
-            return Err(error(price_directive_error_excerpt(pd), c));
+        for c in [&pd.commodity, &pd.amount.commodity] {
+            if !declared.contains(c) && seen.insert(c) {
+                problems.push(error(price_directive_error_excerpt(pd), c));
+                if !all {
+                    return problems;
+                }
+            }
         }
     }
     for t in &j.txns {
         for p in &t.postings {
-            if let Some(c) = posting_commodities_used(p).find(|c| !declared.contains(c)) {
-                return Err(error(posting_error_excerpt(t, p, amount_columns), c));
+            for c in posting_commodities_used(p) {
+                if !declared.contains(c) && seen.insert(c) {
+                    problems.push(error(posting_error_excerpt(t, p, amount_columns), c));
+                    if !all {
+                        return problems;
+                    }
+                }
             }
         }
     }
-    Ok(())
+    problems
 }
 
 /// The columns of a posting's amount and assertion in the rendered
@@ -176,24 +197,29 @@ fn amount_columns(p: &Posting, t: &Transaction, rendered: &str) -> crate::model:
 }
 
 /// Every transaction's payee has been declared (journalCheckPayees).
-pub fn journal_check_payees(j: &Journal) -> Result<(), String> {
+pub fn journal_check_payees(j: &Journal, all: bool) -> Vec<String> {
     let declared: BTreeSet<&str> = j.declared_payees.iter().map(|(p, _)| p.as_str()).collect();
+    let mut problems = Vec::new();
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
     for t in &j.txns {
         let payee = t.payee();
-        if declared.contains(payee) {
+        if declared.contains(payee) || !seen.insert(payee) {
             continue;
         }
         let col = show_transaction_line_first_part(t).chars().count() + 2;
         let cols = Some((col, Some(col + payee.chars().count() - 1)));
         let (f, l, ex) = transaction_error_excerpt(t, cols);
-        return Err(format!(
+        problems.push(format!(
             "{f}:{l}:\n{ex}\nStrict payee checking is enabled, and\n\
              payee {} has not been declared.\n\
              Consider adding a payee directive. Examples:\n\npayee {payee}\n",
             show_string(payee)
         ));
+        if !all {
+            return problems;
+        }
     }
-    Ok(())
+    problems
 }
 
 /// The tags that need no declaration: those hledger gives a meaning, and
@@ -222,7 +248,7 @@ fn builtin_tags() -> Vec<String> {
 
 /// Every tag on account and commodity declarations, transactions and
 /// postings has been declared (journalCheckTags).
-pub fn journal_check_tags(j: &Journal) -> Result<(), String> {
+pub fn journal_check_tags(j: &Journal, all: bool) -> Vec<String> {
     let builtin = builtin_tags();
     let declared: BTreeSet<&str> = j
         .declared_tags
@@ -238,26 +264,39 @@ pub fn journal_check_tags(j: &Journal) -> Result<(), String> {
             show_string(tag)
         )
     };
+    let mut problems = Vec::new();
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
     for (a, info) in &j.declared_accounts {
-        if let Some((tag, _)) = info
-            .tags
-            .iter()
-            .find(|(n, _)| !declared.contains(n.as_str()))
-        {
-            return Err(error(account_tag_error_excerpt(a, info), tag));
+        for (tag, _) in &info.tags {
+            if !declared.contains(tag.as_str()) && seen.insert(tag.as_str()) {
+                problems.push(error(account_tag_error_excerpt(a, info), tag));
+                if !all {
+                    return problems;
+                }
+            }
         }
     }
     for c in j.declared_commodities.values() {
-        if let Some((tag, _)) = c.tags.iter().find(|(n, _)| !declared.contains(n.as_str())) {
-            return Err(error(commodity_tag_error_excerpt(c), tag));
+        for (tag, _) in &c.tags {
+            if !declared.contains(tag.as_str()) && seen.insert(tag.as_str()) {
+                problems.push(error(commodity_tag_error_excerpt(c), tag));
+                if !all {
+                    return problems;
+                }
+            }
         }
     }
     for t in &j.txns {
-        if let Some((tag, _)) = t.all_tags().find(|(n, _)| !declared.contains(n.as_str())) {
-            return Err(error(transaction_error_excerpt(t, None), tag));
+        for (tag, _) in t.all_tags() {
+            if !declared.contains(tag.as_str()) && seen.insert(tag.as_str()) {
+                problems.push(error(transaction_error_excerpt(t, None), tag));
+                if !all {
+                    return problems;
+                }
+            }
         }
     }
-    Ok(())
+    problems
 }
 
 /// The most days an account's latest posting may be after its latest
@@ -266,19 +305,23 @@ const MAX_LAG: i64 = 7;
 
 /// Accounts with balance assertions have none of their postings more than
 /// 7 days after their latest assertion (journalCheckRecentAssertions).
-pub fn journal_check_recent_assertions(j: &Journal) -> Result<(), String> {
+pub fn journal_check_recent_assertions(j: &Journal, all: bool) -> Vec<String> {
     let mut ps: Vec<(&Transaction, &Posting)> = j
         .txns
         .iter()
         .flat_map(|t| t.postings.iter().map(move |p| (t, p)))
         .collect();
     ps.sort_by(|a, b| a.1.account.cmp(&b.1.account));
+    let mut problems = Vec::new();
     for group in ps.chunk_by(|a, b| a.1.account == b.1.account) {
         if let Some(e) = find_recent_assertion_error(group) {
-            return Err(e);
+            problems.push(e);
+            if !all {
+                break;
+            }
         }
     }
-    Ok(())
+    problems
 }
 
 /// The recentassertions problem in one account's postings, if any: the
@@ -356,7 +399,7 @@ pub fn journal_check_ordereddates(j: &Journal) -> Result<(), String> {
 
 /// No two accounts used have the same last name part
 /// (journalCheckUniqueleafnames).
-pub fn journal_check_uniqueleafnames(j: &Journal) -> Result<(), String> {
+pub fn journal_check_uniqueleafnames(j: &Journal, all: bool) -> Vec<String> {
     let used: BTreeSet<&str> = j
         .txns
         .iter()
@@ -364,37 +407,41 @@ pub fn journal_check_uniqueleafnames(j: &Journal) -> Result<(), String> {
         .collect();
     let mut by_leaf: Vec<(&str, &str)> = used.iter().map(|a| (account_leaf_name(a), *a)).collect();
     by_leaf.sort_by_key(|(leaf, _)| *leaf);
-    let Some(dupes) = by_leaf.chunk_by(|a, b| a.0 == b.0).find(|g| g.len() > 1) else {
-        return Ok(());
-    };
-    let leaf = dupes[0].0;
-    let fulls: Vec<&str> = dupes.iter().map(|(_, a)| *a).collect();
-    let ps: Vec<(&Transaction, &Posting)> = j
-        .txns
-        .iter()
-        .flat_map(|t| t.postings.iter().map(move |p| (t, p)))
-        .filter(|(_, p)| fulls.contains(&&*p.account))
-        .collect();
-    let [(t1, p1), (t2, p2), ..] = ps.as_slice() else {
-        return Ok(());
-    };
-    let (_, _, ex1) = posting_error_excerpt(t1, p1, |_, _, _| None);
-    let (f, l, ex2) = posting_error_excerpt(t2, p2, |p, _, _| {
-        let alen = p.account.chars().count();
-        let llen = account_leaf_name(&p.account).chars().count();
-        let col = 5 + usize::from(p.is_virtual()) + alen - llen;
-        Some((col, Some(col + llen - 1)))
-    });
-    let accts: String = fulls.iter().map(|a| format!("{a}\n")).collect();
-    let msg = format!(
-        "{f}:{l}:\n{}\n\n{}\n\nChecking for unique account leaf names is enabled, and\n\
-         account leaf name {} is not unique.\n\
-         It appears in these account names, which are used in {} places:\n{accts}\n\
-         Consider changing these account names so their last parts are different.",
-        chomp(&ex1),
-        chomp(&ex2),
-        show_string(leaf),
-        ps.len()
-    );
-    Err(chomp(&msg).to_string())
+    let mut problems = Vec::new();
+    for dupes in by_leaf.chunk_by(|a, b| a.0 == b.0).filter(|g| g.len() > 1) {
+        let leaf = dupes[0].0;
+        let fulls: Vec<&str> = dupes.iter().map(|(_, a)| *a).collect();
+        let ps: Vec<(&Transaction, &Posting)> = j
+            .txns
+            .iter()
+            .flat_map(|t| t.postings.iter().map(move |p| (t, p)))
+            .filter(|(_, p)| fulls.contains(&&*p.account))
+            .collect();
+        let [(t1, p1), (t2, p2), ..] = ps.as_slice() else {
+            break;
+        };
+        let (_, _, ex1) = posting_error_excerpt(t1, p1, |_, _, _| None);
+        let (f, l, ex2) = posting_error_excerpt(t2, p2, |p, _, _| {
+            let alen = p.account.chars().count();
+            let llen = account_leaf_name(&p.account).chars().count();
+            let col = 5 + usize::from(p.is_virtual()) + alen - llen;
+            Some((col, Some(col + llen - 1)))
+        });
+        let accts: String = fulls.iter().map(|a| format!("{a}\n")).collect();
+        let msg = format!(
+            "{f}:{l}:\n{}\n\n{}\n\nChecking for unique account leaf names is enabled, and\n\
+             account leaf name {} is not unique.\n\
+             It appears in these account names, which are used in {} places:\n{accts}\n\
+             Consider changing these account names so their last parts are different.",
+            chomp(&ex1),
+            chomp(&ex2),
+            show_string(leaf),
+            ps.len()
+        );
+        problems.push(chomp(&msg).to_string());
+        if !all {
+            break;
+        }
+    }
+    problems
 }

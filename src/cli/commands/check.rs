@@ -76,7 +76,12 @@ pub fn check_arg_error(a: &str) -> Option<&'static str> {
 /// Run the check command (check): the named checks, in their order, then
 /// the assert rules given as arguments, on the whole journal (all the
 /// files read), even with -I. The basic checks, and balanced (which
-/// forbids inferring costs), were done when the journal was read.
+/// forbids inferring costs), were done when the journal was read, as was
+/// ordereddates, and stopped at their first problem. The others go on:
+/// every problem they find is an error of its own, a name that is the
+/// problem (an undeclared account, say) reported where it first appears,
+/// and so is every assert rule that fails (hledger issue 2203; upstream
+/// stops at the first).
 pub fn check(opts: &CliOpts, j: &Journal) -> Result<String, String> {
     let today = opts.spec.today;
     let (rules, names): (Vec<&str>, Vec<&str>) = opts.raw.args().partition(|a| is_assert_rule(a));
@@ -99,19 +104,27 @@ pub fn check(opts: &CliOpts, j: &Journal) -> Result<String, String> {
         return Err(format!("These checks are unknown: {}", unknown.join(" ")));
     }
     checks.sort();
+    checks.dedup();
+    let mut problems: Vec<String> = Vec::new();
     for c in checks {
-        match CHECKS[c] {
-            "Accounts" => checks::journal_check_accounts(j)?,
-            "Commodities" => checks::journal_check_commodities(j)?,
-            "Ordereddates" => checks::journal_check_ordereddates(j)?,
-            "Payees" => checks::journal_check_payees(j)?,
-            "Recentassertions" => checks::journal_check_recent_assertions(j)?,
-            "Tags" => checks::journal_check_tags(j)?,
-            "Uniqueleafnames" => checks::journal_check_uniqueleafnames(j)?,
+        problems.extend(match CHECKS[c] {
+            "Accounts" => checks::journal_check_accounts(j, true),
+            "Commodities" => checks::journal_check_commodities(j, true),
+            "Ordereddates" => Vec::from_iter(checks::journal_check_ordereddates(j).err()),
+            "Payees" => checks::journal_check_payees(j, true),
+            "Recentassertions" => checks::journal_check_recent_assertions(j, true),
+            "Tags" => checks::journal_check_tags(j, true),
+            "Uniqueleafnames" => checks::journal_check_uniqueleafnames(j, true),
             // checked when reading (journalCheckLots is a no-op)
-            _ => {}
-        }
+            _ => Vec::new(),
+        });
     }
-    journal_check_assert_rules(today, j, &rules)?;
-    Ok(String::new())
+    for rule in &rules {
+        problems.extend(journal_check_assert_rules(today, j, std::slice::from_ref(rule)).err());
+    }
+    if problems.is_empty() {
+        Ok(String::new())
+    } else {
+        Err(crate::console::errors(&problems))
+    }
 }

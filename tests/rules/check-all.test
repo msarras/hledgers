@@ -1,0 +1,303 @@
+# * check reports every problem: this repo's extension, not upstream's
+
+# ** 1. Every undeclared account and payee is an error of its own, reported
+# where it first appears, each check's problems in turn. hledger stops at the
+# first (its issue 2203).
+<
+payee A
+
+2024-06-08 A | Txn 1
+    Undeclared:One      5 EUR
+    Undeclared:Another
+
+2024-06-08 B | Txn 2
+    Undeclared:Another  5 EUR
+    Undeclared:One
+
+2024-06-09 C | Txn 3
+    Undeclared:One      1 EUR
+    Undeclared:Another
+
+$ hledger -f - check accounts payees
+>2
+hledger: Error: -:4:
+  | 2024-06-08 A | Txn 1
+4 |     Undeclared:One                                 5 EUR
+  |     ^^^^^^^^^^^^^^
+  |     Undeclared:Another                            -5 EUR
+
+Strict account checking is enabled, and
+account "Undeclared:One" has not been declared.
+Consider adding an account directive. Examples:
+
+account Undeclared:One
+
+hledger: Error: -:5:
+  | 2024-06-08 A | Txn 1
+  |     Undeclared:One                                 5 EUR
+5 |     Undeclared:Another                            -5 EUR
+  |     ^^^^^^^^^^^^^^^^^^
+
+Strict account checking is enabled, and
+account "Undeclared:Another" has not been declared.
+Consider adding an account directive. Examples:
+
+account Undeclared:Another
+
+hledger: Error: -:7:
+7 | 2024-06-08 B | Txn 2
+  |            ^
+  |     Undeclared:Another                             5 EUR
+  |     Undeclared:One                                -5 EUR
+
+Strict payee checking is enabled, and
+payee "B" has not been declared.
+Consider adding a payee directive. Examples:
+
+payee B
+
+hledger: Error: -:11:
+11 | 2024-06-09 C | Txn 3
+   |            ^
+   |     Undeclared:One                                 1 EUR
+   |     Undeclared:Another                            -1 EUR
+
+Strict payee checking is enabled, and
+payee "C" has not been declared.
+Consider adding a payee directive. Examples:
+
+payee C
+>=1
+
+# ** 2. --strict, checking as the journal is read, still stops at the first
+# problem.
+<
+payee A
+
+2024-06-08 A | Txn 1
+    Undeclared:One      5 EUR
+    Undeclared:Another
+
+2024-06-08 B | Txn 2
+    Undeclared:Another  5 EUR
+    Undeclared:One
+
+2024-06-09 C | Txn 3
+    Undeclared:One      1 EUR
+    Undeclared:Another
+
+$ hledger -f - check -s
+>2
+hledger: Error: -:4:
+  | 2024-06-08 A | Txn 1
+4 |     Undeclared:One                                 5 EUR
+  |                                                    ^^^^^
+  |     Undeclared:Another                            -5 EUR
+
+Strict commodity checking is enabled, and
+commodity "EUR" has not been declared.
+Consider adding a commodity directive. Examples:
+
+commodity EUR1000.00
+commodity 1.000,00 EUR
+>=1
+
+# ** 3. Every undeclared commodity, in P directives and then postings, and
+# every undeclared tag.
+<
+account a
+commodity 1.00 EUR
+tag known
+
+P 2024-01-01 AAA 2 BBB
+
+2024-06-08 one  ; known:
+    a      5 CCC  ; first: 1, second:
+    a     -5 CCC
+
+2024-06-09 two  ; second:, third:
+    a      1 EUR
+    a
+
+$ hledger -f - check commodities tags
+>2
+hledger: Error: -:5:
+5 | P 2024-01-01 AAA 2 BBB
+
+Strict commodity checking is enabled, and
+commodity "AAA" has not been declared.
+Consider adding a commodity directive. Examples:
+
+commodity AAA1000.00
+commodity 1.000,00 AAA
+
+hledger: Error: -:5:
+5 | P 2024-01-01 AAA 2 BBB
+
+Strict commodity checking is enabled, and
+commodity "BBB" has not been declared.
+Consider adding a commodity directive. Examples:
+
+commodity BBB1000.00
+commodity 1.000,00 BBB
+
+hledger: Error: -:8:
+  | 2024-06-08 one  ; known:
+8 |     a                                              5 CCC  ; first: 1, second:
+  |                                                    ^^^^^
+  |     a                                             -5 CCC
+
+Strict commodity checking is enabled, and
+commodity "CCC" has not been declared.
+Consider adding a commodity directive. Examples:
+
+commodity CCC1000.00
+commodity 1.000,00 CCC
+
+hledger: Error: -:7:
+7 | 2024-06-08 one  ; known:
+  |     a                                              5 CCC  ; first: 1, second:
+  |     a                                             -5 CCC
+
+Strict tag checking is enabled, and
+tag "first" has not been declared.
+Consider adding a tag directive. Examples:
+
+tag first
+
+hledger: Error: -:7:
+7 | 2024-06-08 one  ; known:
+  |     a                                              5 CCC  ; first: 1, second:
+  |     a                                             -5 CCC
+
+Strict tag checking is enabled, and
+tag "second" has not been declared.
+Consider adding a tag directive. Examples:
+
+tag second
+
+hledger: Error: -:11:
+11 | 2024-06-09 two  ; second:, third:
+   |     a                                              1 EUR
+   |     a                                             -1 EUR
+
+Strict tag checking is enabled, and
+tag "third" has not been declared.
+Consider adding a tag directive. Examples:
+
+tag third
+>=1
+
+# ** 4. Every account without a recent balance assertion, and every account
+# leaf name that is not unique.
+<
+2024-01-01 one
+    assets:bank:cash        1
+    expenses:cash          -1
+
+2024-01-02 two
+    assets:bank:food        1 = 1
+    expenses:food          -1 = -1
+
+2024-01-20 three
+    assets:bank:food        1
+    expenses:food          -1
+
+$ hledger -f - check recentassertions uniqueleafnames
+>2
+hledger: Error: -:10:
+   | 2024-01-20 three
+10 |     assets:bank:food                               1
+   |     ^^^^^^^^^^^^^^^^
+   |     expenses:food                                 -1
+
+The recentassertions check is enabled, so accounts with balance assertions
+must have a recent one, not more than 7 days older than their latest posting.
+In account: assets:bank:food
+the last assertion was on 2024-01-02, 18 days before this latest posting.
+Consider adding a new balance assertion to the above posting. Eg:
+
+    assets:bank:food                               1 = BALANCE
+
+hledger: Error: -:11:
+   | 2024-01-20 three
+   |     assets:bank:food                               1
+11 |     expenses:food                                 -1
+   |     ^^^^^^^^^^^^^
+
+The recentassertions check is enabled, so accounts with balance assertions
+must have a recent one, not more than 7 days older than their latest posting.
+In account: expenses:food
+the last assertion was on 2024-01-02, 18 days before this latest posting.
+Consider adding a new balance assertion to the above posting. Eg:
+
+    expenses:food                                 -1 = BALANCE
+
+hledger: Error: -:3:
+  | 2024-01-01 one
+2 |     assets:bank:cash                               1
+  |     expenses:cash                                 -1
+
+  | 2024-01-01 one
+  |     assets:bank:cash                               1
+3 |     expenses:cash                                 -1
+  |              ^^^^
+
+Checking for unique account leaf names is enabled, and
+account leaf name "cash" is not unique.
+It appears in these account names, which are used in 2 places:
+assets:bank:cash
+expenses:cash
+
+Consider changing these account names so their last parts are different.
+
+hledger: Error: -:7:
+  | 2024-01-02 two
+6 |     assets:bank:food                               1 =  1
+  |     expenses:food                                 -1 = -1
+
+  | 2024-01-02 two
+  |     assets:bank:food                               1 =  1
+7 |     expenses:food                                 -1 = -1
+  |              ^^^^
+
+Checking for unique account leaf names is enabled, and
+account leaf name "food" is not unique.
+It appears in these account names, which are used in 4 places:
+assets:bank:food
+expenses:food
+
+Consider changing these account names so their last parts are different.
+>=1
+
+# ** 5. Every assert rule given as an argument that fails; the third here
+# holds.
+<
+2024-01-01 one
+    assets:bank:cash        1
+    expenses:cash          -1
+
+2024-01-02 two
+    assets:bank:food        1 = 1
+    expenses:food          -1 = -1
+
+2024-01-20 three
+    assets:bank:food        1
+    expenses:food          -1
+
+$ hledger -f - check 'assert none  expenses:cash' 'assert some  income' 'assert none  expenses:food change:>0'
+>2
+hledger: Error: check argument:1:
+1 | assert none  expenses:cash
+
+This assert directive failed (checked over the whole journal).
+These postings matched:
+  2024-01-01  one  expenses:cash  -1
+To see the report: hledger reg -I expenses:cash
+
+hledger: Error: check argument:1:
+1 | assert some  income
+
+This assert directive failed (checked over the whole journal): no postings matched.
+To see the report: hledger reg -I income
+>=1

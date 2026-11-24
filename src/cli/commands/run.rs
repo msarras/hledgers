@@ -720,7 +720,9 @@ impl<'a> Session<'a> {
                             return Err(Halt::Error(e));
                         }
                         Err(Halt::Error(e)) => {
-                            println!("{}", e.trim_end_matches(crate::text::is_space));
+                            for m in crate::console::error_messages(&e) {
+                                println!("{}", m.trim_end_matches(crate::text::is_space));
+                            }
                         }
                     }
                 }

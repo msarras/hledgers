@@ -223,6 +223,7 @@ related.test
 rewrite.test
 roi.test:1-42,44-49
 rules/archive.test
+rules/check-all.test
 rules/dotted-symbols.test
 rules/error-sweep.test
 rules/get-prices.test

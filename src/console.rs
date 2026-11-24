@@ -50,6 +50,19 @@ pub fn print_error(progname: &str, color_option: Option<&str>, msg: &str) {
     eprintln!("{text}");
 }
 
+/// Separates the messages of errors reported together.
+const NEXT_ERROR: &str = "\0next error: ";
+
+/// Several errors as one, each to be shown as an error of its own.
+pub fn errors(msgs: &[String]) -> String {
+    msgs.join(NEXT_ERROR)
+}
+
+/// The messages of an error: one, unless it was made by [`errors`].
+pub fn error_messages(msg: &str) -> impl Iterator<Item = &str> {
+    msg.split(NEXT_ERROR)
+}
+
 /// The program's name, from the path it was run by (getProgName).
 pub fn progname(argv0: &str) -> String {
     let name = argv0
