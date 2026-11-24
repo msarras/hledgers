@@ -51,6 +51,12 @@ pub static MODE: Mode = Mode {
             "query to select profit-and-loss or appreciation/valuation transactions (optional)",
         )
         .sets(&["pnl"]),
+        Flag::new(
+            &["bracket"],
+            REQ,
+            "LO,HI",
+            "look for the IRR between LO and HI percent a year, instead of between -100 and 999900",
+        ),
     ],
     doc: crate::command_doc!("Roi"),
     ..Mode::DEFAULT
@@ -99,6 +105,8 @@ struct Roi<'a> {
     styles: CommodityStyles,
     investment: Query,
     pnl: Query,
+    /// --bracket's annual rates in percent, if given.
+    bracket: Option<(f64, f64)>,
     trans: Vec<&'a Transaction>,
     /// Each day's changes to the investment's holdings.
     changes: BTreeMap<Day, MixedAmount>,
@@ -146,6 +154,7 @@ pub fn roi(opts: &CliOpts, j: &Journal) -> Result<String, String> {
             "Need some transactions classed as investment and not pnl, but the pnl query matches any transaction",
         ));
     }
+    let bracket = opts.raw.string("bracket").map(parse_bracket).transpose()?;
     let trans: Vec<&Transaction> = (j.txns.iter())
         .filter(|t| investment.matches_transaction(t))
         .collect();
@@ -156,6 +165,7 @@ pub fn roi(opts: &CliOpts, j: &Journal) -> Result<String, String> {
         styles: styles_with_rounding(Rounding::Hard, &j.commodity_styles()),
         investment,
         pnl,
+        bracket,
         trans,
         changes: BTreeMap::new(),
         holdings: BTreeMap::new(),
@@ -292,6 +302,22 @@ fn render(pretty: bool, t: &Table<String, String, String>) -> String {
         ..TableOpts::default()
     };
     render_table(&opts, cell, cell, cell, t)
+}
+
+/// --bracket's value: two annual rates in percent, the lower at least -100
+/// and less than the higher.
+fn parse_bracket(s: &str) -> Result<(f64, f64), String> {
+    let rate = |r: &str| r.trim().parse::<f64>().ok();
+    match s
+        .split_once(',')
+        .and_then(|(lo, hi)| Some((rate(lo)?, rate(hi)?)))
+    {
+        Some((lo, hi)) if lo >= -100.0 && lo < hi && hi.is_finite() => Ok((lo, hi)),
+        _ => Err(usage_error(&format!(
+            "--bracket should be LO,HI, two annual rates in percent, LO at least -100 and less than HI, but is {}",
+            show_string(s)
+        ))),
+    }
 }
 
 /// An error about something that prevents calculating the returns.
@@ -1000,7 +1026,12 @@ impl Roi<'_> {
         let flows: Vec<(Day, Decimal)> = (total.iter())
             .map(|(d, m)| Ok((*d, un_mix(m)?)))
             .collect::<Result<_, String>>()?;
-        Ok((details, xirr(end, &flows).map_err(irr_error_message)))
+        // the rates as the factors a year's growth multiplies by
+        let factors = self.bracket.map_or(IRR_BRACKET, |(lo, hi)| {
+            ((1.0 + lo / 100.0).max(IRR_BRACKET.0), 1.0 + hi / 100.0)
+        });
+        let irr = xirr_within(factors, end, &flows);
+        Ok((details, irr.map_err(|e| irr_error_message(e, self.bracket))))
     }
 }
 
@@ -1013,14 +1044,16 @@ pub enum IrrError {
     /// All the cash flows fall on this day, so no time passes, but they do
     /// not add up to zero.
     AllOnOneDay(Day),
-    /// No solution between -100% and the largest rate searched (1000000%).
+    /// No solution between -100% and the largest rate searched (1000000%),
+    /// or in --bracket's range.
     NotBracketed,
     /// The search for a solution did not converge.
     SearchFailed,
 }
 
-/// The message for an IRR that could not be computed (irrErrorMessage).
-fn irr_error_message(e: IrrError) -> String {
+/// The message for an IRR that could not be computed (irrErrorMessage),
+/// naming --bracket's range if that was searched.
+fn irr_error_message(e: IrrError, bracket: Option<(f64, f64)>) -> String {
     let why = match e {
         IrrError::NothingPutIn => {
             "  Money only came out of the investment in this period (or is still in it at the end), and none was put in\n  (counting its value at the start as put in), so the IRR is infinite.".to_string()
@@ -1028,9 +1061,12 @@ fn irr_error_message(e: IrrError) -> String {
         IrrError::AllOnOneDay(d) => format!(
             "  All of this period's cash flows (including the values at its start and end) fall on {d},\n  so no time passes for the gain or loss to happen in."
         ),
-        IrrError::NotBracketed => {
-            "  Possible causes: IRR is huge (>1000000%), balance of investment becomes negative at some point in time.".to_string()
-        }
+        IrrError::NotBracketed => match bracket {
+            None => "  Possible causes: IRR is huge (>1000000%), balance of investment becomes negative at some point in time.".to_string(),
+            Some((lo, hi)) => format!(
+                "  Possible causes: IRR is not between {lo}% and {hi}% (--bracket), balance of investment becomes negative at some point in time."
+            ),
+        },
         IrrError::SearchFailed => {
             "  Either search does not converge to a solution, or converges too slowly.".to_string()
         }
@@ -1042,7 +1078,8 @@ fn irr_error_message(e: IrrError) -> String {
 /// percentage, like Excel's XIRR, shared by roi and holdings (xirr). What
 /// is put in is negative; what is taken out, or still held at the end, is
 /// positive. Each flow is compounded from its date to the reference day,
-/// and the rate found by Ridders' method in (1e-12, 10000).
+/// and the rate found by Ridders' method in (1e-12, 10000), as the factor
+/// a year's growth multiplies by.
 ///
 /// Some cases have no solution, or one the search can not find: no cash
 /// flows are 0%; money put in with nothing coming out or left is -100%;
@@ -1051,6 +1088,19 @@ fn irr_error_message(e: IrrError) -> String {
 /// a tiny remainder, as valued amounts can leave one), otherwise an error,
 /// no time passing for the gain or loss to happen in.
 pub fn xirr(reference_day: Day, flows: &[(Day, Decimal)]) -> Result<f64, IrrError> {
+    xirr_within(IRR_BRACKET, reference_day, flows)
+}
+
+/// The yearly growth factors [`xirr`] searches between: an annual rate from
+/// -100% to 999900%.
+const IRR_BRACKET: (f64, f64) = (0.000000000001, 10000.0);
+
+/// [`xirr`], the rate searched for between these yearly growth factors.
+fn xirr_within(
+    bracket: (f64, f64),
+    reference_day: Day,
+    flows: &[(Day, Decimal)],
+) -> Result<f64, IrrError> {
     let cf: Vec<&(Day, Decimal)> = flows.iter().filter(|(_, q)| !q.is_zero()).collect();
     let Some((first, _)) = cf.first() else {
         return Ok(0.0);
@@ -1076,7 +1126,7 @@ pub fn xirr(reference_day: Day, flows: &[(Day, Decimal)]) -> Result<f64, IrrErro
         .map(|(d, q)| (reference_day.diff_days(*d) as f64 / 365.25, q.to_f64()))
         .collect();
     let npv = |rate: f64| years.iter().fold(0.0, |s, (y, q)| s + q * rate.powf(*y));
-    match ridders(100, 0.00001, (0.000000000001, 10000.0), npv) {
+    match ridders(100, 0.00001, bracket, npv) {
         RootSearch::Root(rate) => Ok((rate - 1.0) * 100.0),
         RootSearch::NotBracketed => Err(IrrError::NotBracketed),
         RootSearch::SearchFailed => Err(IrrError::SearchFailed),
@@ -1242,5 +1292,24 @@ mod tests {
             xirr(end, &flows(&[(end, -100), (end, 50)])),
             Err(IrrError::AllOnOneDay(end))
         );
+    }
+
+    #[test]
+    fn irr_beyond_the_default_bracket() {
+        // $100 in, $115 out 5 days later: about 2,700,000% a year
+        let day = |y, m, d| Day::from_ymd(y, m, d).unwrap();
+        let (start, end) = (day(2025, 1, 1), day(2025, 1, 6));
+        let flows = [
+            (start, Decimal::from_i64(-100)),
+            (end, Decimal::from_i64(115)),
+        ];
+        assert_eq!(xirr(end, &flows), Err(IrrError::NotBracketed));
+        let r = xirr_within((IRR_BRACKET.0, 1e6), end, &flows).unwrap();
+        let expected = (1.15f64.powf(365.25 / 5.0) - 1.0) * 100.0;
+        assert!((r / expected - 1.0).abs() < 1e-6, "{r} {expected}");
+        assert_eq!(parse_bracket("-100, 1e8"), Ok((-100.0, 1e8)));
+        for bad in ["5", "10,5", "-200,5", "0,inf", "a,b"] {
+            assert!(parse_bracket(bad).is_err(), "{bad}");
+        }
     }
 }

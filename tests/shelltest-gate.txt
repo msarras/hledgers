@@ -231,6 +231,7 @@ rules/lazy-errors.test
 rules/let-split.test
 rules/pair.test
 rules/roi-lots.test
+rules/roi-options.test
 run.test
 stats.test
 table-rendering.test

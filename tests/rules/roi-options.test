@@ -1,0 +1,74 @@
+# * roi options that are this repo's extensions, not upstream's
+
+# ** 1. A large gain over a few days is an annual rate beyond the range the
+# IRR is searched for in, an error.
+<
+2025-01-01 buy
+    assets:invest   100 A @ $1
+    assets:bank
+
+P 2025-01-05 A $1.15
+
+$ hledger -f - roi --investment invest -b 2025-01-01 -e 2025-01-06 --value=end,$
++---++------------+------------++---------------+----------+-------------+--------++-------++------------+-------------+
+|   ||      Begin |        End || Value (begin) | Cashflow | Value (end) |    PnL ||   IRR || TWR/period |    TWR/year |
++===++============+============++===============+==========+=============+========++=======++============+=============+
+| 1 || 2025-01-01 | 2025-01-05 ||             0 |  $100.00 |     $115.00 | $15.00 || error ||     15.00% | 2716196.90% |
++---++------------+------------++---------------+----------+-------------+--------++-------++------------+-------------+
+
+>2
+Warning: Some rates of return could not be computed (they are shown as error):
+2025-01-01 - 2025-01-05, IRR:
+  Equation for Internal Rate of Return (IRR) can not be solved.
+    Possible causes: IRR is huge (>1000000%), balance of investment becomes negative at some point in time.
+>=0
+
+# ** 2. --bracket=LO,HI gives the range to search, in percent a year.
+<
+2025-01-01 buy
+    assets:invest   100 A @ $1
+    assets:bank
+
+P 2025-01-05 A $1.15
+
+$ hledger -f - roi --investment invest -b 2025-01-01 -e 2025-01-06 --value=end,$ --bracket=-100,10000000
++---++------------+------------++---------------+----------+-------------+--------++-------------++------------+-------------+
+|   ||      Begin |        End || Value (begin) | Cashflow | Value (end) |    PnL ||         IRR || TWR/period |    TWR/year |
++===++============+============++===============+==========+=============+========++=============++============+=============+
+| 1 || 2025-01-01 | 2025-01-05 ||             0 |  $100.00 |     $115.00 | $15.00 || 2716196.90% ||     15.00% | 2716196.90% |
++---++------------+------------++---------------+----------+-------------+--------++-------------++------------+-------------+
+
+>=0
+
+# ** 3. A range the rate is not in is named in the error.
+<
+2025-01-01 buy
+    assets:invest   100 A @ $1
+    assets:bank
+
+P 2025-01-05 A $1.15
+
+$ hledger -f - roi --investment invest -b 2025-01-01 -e 2025-01-06 --value=end,$ --bracket=0,50
++---++------------+------------++---------------+----------+-------------+--------++-------++------------+-------------+
+|   ||      Begin |        End || Value (begin) | Cashflow | Value (end) |    PnL ||   IRR || TWR/period |    TWR/year |
++===++============+============++===============+==========+=============+========++=======++============+=============+
+| 1 || 2025-01-01 | 2025-01-05 ||             0 |  $100.00 |     $115.00 | $15.00 || error ||     15.00% | 2716196.90% |
++---++------------+------------++---------------+----------+-------------+--------++-------++------------+-------------+
+
+>2
+Warning: Some rates of return could not be computed (they are shown as error):
+2025-01-01 - 2025-01-05, IRR:
+  Equation for Internal Rate of Return (IRR) can not be solved.
+    Possible causes: IRR is not between 0% and 50% (--bracket), balance of investment becomes negative at some point in time.
+>=0
+
+# ** 4. The range is two rates, the lower at least -100 and below the higher.
+<
+2025-01-01 buy
+    assets:invest   100 A @ $1
+    assets:bank
+
+$ hledger -f - roi --investment invest --bracket=50,10
+>2
+hledger: Error: --bracket should be LO,HI, two annual rates in percent, LO at least -100 and less than HI, but is "50,10" (use -h to see usage)
+>=1
