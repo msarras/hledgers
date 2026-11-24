@@ -80,6 +80,7 @@ pub static MODE: Mode = Mode {
         Flag::new(&["drop"], REQ, "N", "in list mode, omit N leading account name parts"),
         Flag::new(&["declared"], NONE, "", "include non-parent declared accounts (best used with -E)"),
         Flag::new(&["average"], NONE, "", "show a row average column (in multicolumn reports)").short(&['A']),
+        Flag::new(&["median"], NONE, "", "show a row median column (in multicolumn reports)"),
         Flag::new(&["row-total"], NONE, "", "show a row total column (in multicolumn reports)").short(&['T']),
         Flag::new(&["summary-only"], NONE, "", "display only row summaries (e.g. row total, average) (in multicolumn reports)"),
         Flag::new(&["no-total"], NONE, "", "omit the final total row").short(&['N']),
@@ -734,6 +735,9 @@ pub fn multi_balance_report_as_part_table(
                 .to_string(),
         );
     }
+    if ropts.median {
+        span_names.push(MEDIAN_HEADING.to_string());
+    }
     let mut col_headings: Vec<String> = Vec::new();
     if layout == Layout::Bare {
         col_headings.push(
@@ -849,6 +853,11 @@ pub fn multi_balance_row_as_cell_builders<N>(
 ) -> Vec<Vec<spr::Cell<Wide>>> {
     let classified: Vec<(&str, &MixedAmount)> =
         row.amounts.iter().map(|m| (amount_class(rc), m)).collect();
+    let median = if ropts.median {
+        MixedAmount::median(&row.amounts)
+    } else {
+        MixedAmount::null()
+    };
     // each figure with the span it covers: a column's, the whole report's
     // for a row total, none for an average (or for text, which has none)
     let mut spanclsamts: Vec<(Option<DateSpan>, (&str, &MixedAmount))> = Vec::new();
@@ -865,6 +874,9 @@ pub fn multi_balance_row_as_cell_builders<N>(
     }
     if ropts.average && !row.amounts.is_empty() {
         spanclsamts.push((None, (row_average_class(rc), &row.average)));
+    }
+    if ropts.median && !row.amounts.is_empty() {
+        spanclsamts.push((None, (row_median_class(rc), &median)));
     }
     let clsamts: Vec<(&str, &MixedAmount)> = spanclsamts.iter().map(|(_, c)| *c).collect();
     // in the wide layout a figure links to the register it is derived from,
@@ -1140,6 +1152,38 @@ fn row_average_class(rc: RowClass) -> &'static str {
     }
 }
 
+/// The heading of the row median column (--median, not in hledger).
+const MEDIAN_HEADING: &str = "Median";
+
+/// The class of a row's median.
+fn row_median_class(rc: RowClass) -> &'static str {
+    match rc {
+        RowClass::Value => "amount rowmedian",
+        RowClass::Total => "amount colmedian",
+    }
+}
+
+/// The class of a row's median goal.
+fn budget_median_class(rc: RowClass) -> &'static str {
+    match rc {
+        RowClass::Value => "budget rowmedian",
+        RowClass::Total => "budget colmedian",
+    }
+}
+
+/// A budget report row's median cell: the medians of its actual amounts
+/// and of its goals, both present, as its average's are.
+fn budget_median(amounts: &[BudgetCell]) -> BudgetCell {
+    (
+        Some(MixedAmount::median(
+            amounts.iter().filter_map(|c| c.0.as_ref()),
+        )),
+        Some(MixedAmount::median(
+            amounts.iter().filter_map(|c| c.1.as_ref()),
+        )),
+    )
+}
+
 /// The class of a budget goal (budgetClass).
 fn budget_class(rc: RowClass) -> &'static str {
     match rc {
@@ -1309,6 +1353,9 @@ pub fn balance_sub_report_as_spreadsheet_parts(
     }
     if ropts.average {
         date_headers.push(h_cell(row_average_class(RowClass::Value), "average"));
+    }
+    if ropts.median {
+        date_headers.push(h_cell(row_median_class(RowClass::Value), "median"));
     }
     let mut headers = vec![h_cell(ACCOUNT_CLASS, "account")];
     match layout {
@@ -1541,6 +1588,9 @@ pub fn budget_report_as_spreadsheet(
     if ropts.average {
         date_headers.extend(["Average".to_string(), "budget".to_string()]);
     }
+    if ropts.median {
+        date_headers.extend([MEDIAN_HEADING.to_string(), "budget".to_string()]);
+    }
     let all_commodities: Vec<Sym> = (report.rows.iter())
         .flat_map(|r| r.amounts.iter())
         .flat_map(|(actual, goal)| actual.iter().chain(goal))
@@ -1617,6 +1667,7 @@ fn budget_row_as_texts<N>(
     account_cell: spr::Cell<String>,
     row: &PeriodicReportRow<N, BudgetCell>,
 ) -> Vec<Vec<spr::Cell<String>>> {
+    let median = budget_median(&row.amounts);
     let mut vals: Vec<(&str, Option<&MixedAmount>)> = Vec::new();
     if !ropts.summary_only {
         for (actual, goal) in &row.amounts {
@@ -1631,6 +1682,10 @@ fn budget_row_as_texts<N>(
     if ropts.average {
         vals.push((row_average_class(rc), row.average.0.as_ref()));
         vals.push((budget_average_class(rc), row.average.1.as_ref()));
+    }
+    if ropts.median {
+        vals.push((row_median_class(rc), median.0.as_ref()));
+        vals.push((budget_median_class(rc), median.1.as_ref()));
     }
     let null = MixedAmount::null();
     let bare_cells = |cs: &[Sym]| -> Vec<Vec<spr::Cell<String>>> {
@@ -1858,6 +1913,9 @@ fn budget_report_as_table(
                 .to_string(),
         );
     }
+    if ropts.median {
+        col_headings.push(MEDIAN_HEADING.to_string());
+    }
     let pretty_line = if ropts.pretty {
         Line::SingleLine
     } else {
@@ -1908,6 +1966,9 @@ fn row_to_budget_cells<N>(
     }
     if ropts.average && !row.amounts.is_empty() {
         cells.push(row.average.clone());
+    }
+    if ropts.median && !row.amounts.is_empty() {
+        cells.push(budget_median(&row.amounts));
     }
     cells
 }

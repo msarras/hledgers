@@ -1057,6 +1057,45 @@ impl MixedAmount {
         (total, average)
     }
 
+    /// The median of some mixed amounts, each commodity's quantities apart:
+    /// the middle one of them in order, or of an even number, the mean of
+    /// the two middle ones. An amount without the commodity counts as
+    /// zero; costs are left out; a commodity keeps its first amount's
+    /// style.
+    pub fn median<'a>(amounts: impl IntoIterator<Item = &'a MixedAmount>) -> MixedAmount {
+        let amounts: Vec<&MixedAmount> = amounts.into_iter().collect();
+        let n = amounts.len();
+        let mut by_commodity: Vec<(Amount, Vec<Decimal>)> = Vec::new();
+        for (k, m) in amounts.iter().enumerate() {
+            for a in m.amounts_raw() {
+                let found = by_commodity
+                    .iter()
+                    .position(|(c, _)| c.commodity == a.commodity);
+                let i = found.unwrap_or_else(|| {
+                    let first = Amount {
+                        cost: None,
+                        cost_basis: None,
+                        ..a.clone()
+                    };
+                    by_commodity.push((first, vec![Decimal::ZERO; n]));
+                    by_commodity.len() - 1
+                });
+                let q = &mut by_commodity[i].1[k];
+                *q = &*q + &a.quantity;
+            }
+        }
+        MixedAmount::from_amounts(by_commodity.into_iter().map(|(first, mut qs)| {
+            qs.sort();
+            let (lo, hi) = (&qs[(n - 1) / 2], &qs[n / 2]);
+            let quantity = if lo == hi {
+                lo.clone()
+            } else {
+                &(lo + hi) / &Decimal::from_i64(2)
+            };
+            Amount { quantity, ..first }
+        }))
+    }
+
     /// The average of some mixed amounts (averageMixedAmounts).
     pub fn average<'a>(amounts: impl IntoIterator<Item = &'a MixedAmount>) -> MixedAmount {
         MixedAmount::sum_and_average(amounts).1
@@ -1455,6 +1494,36 @@ pub(crate) mod tests {
         assert_eq!(sum(&[p3, p1]).style.precision, Fixed(3));
         // Adding different commodities assumes a conversion rate of 1.
         assert!((&usd(d("1.23")) - &eur(d("1.23"))).looks_zero());
+    }
+
+    #[test]
+    fn median_is_each_commoditys_middle_quantity() {
+        let usds = |q: &str| mixed([usd(d(q))]);
+        let quantity = |m: &MixedAmount, c: &str| {
+            (m.amounts().iter())
+                .find(|a| &*a.commodity == c)
+                .map(|a| a.quantity.clone())
+        };
+        // of an odd number, the middle one; of an even number, the mean of the two
+        let odd = [usds("400"), usds("800"), usds("399")];
+        assert_eq!(quantity(&MixedAmount::median(&odd), "$"), Some(d("400")));
+        let even = [usds("400"), usds("800"), usds("399"), usds("401.5")];
+        assert_eq!(
+            quantity(&MixedAmount::median(&even), "$"),
+            Some(d("400.75"))
+        );
+        // an amount without the commodity counts as zero; costs are left out
+        let two = [
+            mixed([usd(d("1")), eur(d("10")).at(usd(d("2")))]),
+            usds("3"),
+            mixed([usd(d("2")), eur(d("30"))]),
+            usds("4"),
+        ];
+        let median = MixedAmount::median(&two);
+        assert_eq!(quantity(&median, "$"), Some(d("2.5")));
+        assert_eq!(quantity(&median, "€"), Some(d("5")));
+        assert!(median.amounts().iter().all(|a| a.cost.is_none()));
+        assert!(MixedAmount::median(&[]).is_zero());
     }
 
     #[test]

@@ -153,15 +153,15 @@ pub static CASHFLOW: CompoundBalanceCommandSpec = CompoundBalanceCommandSpec {
     accum: BalanceAccumulation::PerPeriod,
 };
 
-static HISTORICAL_FLAGS: [Flag; 28] = compound_balance_command_flags(true);
-static PER_PERIOD_FLAGS: [Flag; 28] = compound_balance_command_flags(false);
+static HISTORICAL_FLAGS: [Flag; 29] = compound_balance_command_flags(true);
+static PER_PERIOD_FLAGS: [Flag; 29] = compound_balance_command_flags(false);
 
 const NONE: Arity = Arity::None;
 const REQ: Arity = Arity::Req;
 
 /// The flags of a compound balance command, whose default accumulation is
 /// historical or per period (compoundBalanceCommandMode).
-const fn compound_balance_command_flags(historical_default: bool) -> [Flag; 28] {
+const fn compound_balance_command_flags(historical_default: bool) -> [Flag; 29] {
     let (change, historical) = if historical_default {
         (
             "accumulation mode: accumulate amounts from column start to column end (in multicolumn reports)",
@@ -186,6 +186,7 @@ const fn compound_balance_command_flags(historical_default: bool) -> [Flag; 28] 
         Flag::new(&["drop"], REQ, "N", "in list mode, omit N leading account name parts"),
         Flag::new(&["declared"], NONE, "", "include non-parent declared accounts (best used with -E)"),
         Flag::new(&["average"], NONE, "", "show a row average column (in multicolumn reports)").short(&['A']),
+        Flag::new(&["median"], NONE, "", "show a row median column (in multicolumn reports)"),
         Flag::new(&["row-total"], NONE, "", "show a row total column (in multicolumn reports)").short(&['T']),
         Flag::new(&["summary-only"], NONE, "", "display only row summaries (e.g. row total, average) (in multicolumn reports)"),
         Flag::new(&["no-total"], NONE, "", "omit the final total row").short(&['N']),
@@ -557,6 +558,9 @@ fn compound_balance_report_as_spreadsheet(
         }
         if ropts.average {
             data_headers.push(spr::Cell::header("Average"));
+        }
+        if ropts.median {
+            data_headers.push(spr::Cell::header("Median"));
         }
     }
     let sub_columns = match layout {

@@ -174,6 +174,9 @@ pub struct ReportOpts {
     /// The query arguments.
     pub query_string: Vec<String>,
     pub average: bool,
+    /// Show a row median column in multi-period balance reports (--median;
+    /// hledger issue 1956, not in hledger).
+    pub median: bool,
     pub related: bool,
     pub sort_spec: Vec<SortField>,
     pub txn_dates: bool,
@@ -232,6 +235,7 @@ impl Default for ReportOpts {
             pretty: false,
             query_string: Vec::new(),
             average: false,
+            median: false,
             related: false,
             sort_spec: vec![SortField::Date(false)],
             txn_dates: false,
@@ -295,6 +299,7 @@ impl ReportOpts {
             balance_base_url: raw.string("base-url").map(str::to_string),
             query_string: raw.args().map(str::to_string).collect(),
             average: raw.bool("average"),
+            median: raw.bool("median"),
             related: raw.bool("related"),
             sort_spec: sort_spec_from_raw_opts(raw)?,
             txn_dates: raw.bool("txn-dates"),

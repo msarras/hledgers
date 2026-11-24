@@ -1,0 +1,364 @@
+# * --median in multi-period balance reports: this repo's extension, not upstream's
+
+# ** 1. --median adds a column with each row's median: the middle one of its
+# amounts in order, or of an even number, the mean of the two middle ones; each
+# commodity apart, a period without it counting as zero. A large amount in one
+# period moves it less than the average (hledger issue 1956).
+<
+2025-01-10 groceries
+    expenses:food              $400
+    assets:bank
+
+2025-02-10 groceries
+    expenses:food              $399
+    assets:bank
+
+2025-03-10 groceries and farm share
+    expenses:food              $800
+    expenses:fun                10 EUR
+    assets:bank               $-800
+    assets:cash
+
+2025-04-10 groceries
+    expenses:food              $401.50
+    expenses:fun                30 EUR
+    assets:bank              $-401.50
+    assets:cash
+
+~ monthly
+    expenses:food              $420
+    assets:bank
+
+$ hledger -f - bal expenses -M -A --median
+Balance changes in 2025-01-01..2025-04-30:
+
+               ||     Jan      Feb              Mar              Apr          Average          Median 
+===============++=====================================================================================
+ expenses:food || $400.00  $399.00          $800.00          $401.50          $500.12         $400.75 
+ expenses:fun  ||       0        0           10 EUR           30 EUR           10 EUR           5 EUR 
+---------------++-------------------------------------------------------------------------------------
+               || $400.00  $399.00  $800.00, 10 EUR  $401.50, 30 EUR  $500.12, 10 EUR  $400.75, 5 EUR 
+>=0
+
+# ** 2. Of an odd number of periods it is one of the amounts.
+<
+2025-01-10 groceries
+    expenses:food              $400
+    assets:bank
+
+2025-02-10 groceries
+    expenses:food              $399
+    assets:bank
+
+2025-03-10 groceries and farm share
+    expenses:food              $800
+    expenses:fun                10 EUR
+    assets:bank               $-800
+    assets:cash
+
+2025-04-10 groceries
+    expenses:food              $401.50
+    expenses:fun                30 EUR
+    assets:bank              $-401.50
+    assets:cash
+
+~ monthly
+    expenses:food              $420
+    assets:bank
+
+$ hledger -f - bal expenses -M --median -e 2025-04
+Balance changes in 2025Q1:
+
+               ||     Jan      Feb              Mar   Median 
+===============++============================================
+ expenses:food || $400.00  $399.00          $800.00  $400.00 
+ expenses:fun  ||       0        0           10 EUR        0 
+---------------++--------------------------------------------
+               || $400.00  $399.00  $800.00, 10 EUR  $400.00 
+>=0
+
+# ** 3. It comes after the total and the average, also with --summary-only.
+<
+2025-01-10 groceries
+    expenses:food              $400
+    assets:bank
+
+2025-02-10 groceries
+    expenses:food              $399
+    assets:bank
+
+2025-03-10 groceries and farm share
+    expenses:food              $800
+    expenses:fun                10 EUR
+    assets:bank               $-800
+    assets:cash
+
+2025-04-10 groceries
+    expenses:food              $401.50
+    expenses:fun                30 EUR
+    assets:bank              $-401.50
+    assets:cash
+
+~ monthly
+    expenses:food              $420
+    assets:bank
+
+$ hledger -f - bal expenses -M -T -A --median --summary-only
+Balance changes in 2025-01-01..2025-04-30:
+
+               ||            Total          Average          Median 
+===============++===================================================
+ expenses:food ||         $2000.50          $500.12         $400.75 
+ expenses:fun  ||           40 EUR           10 EUR           5 EUR 
+---------------++---------------------------------------------------
+               || $2000.50, 40 EUR  $500.12, 10 EUR  $400.75, 5 EUR 
+>=0
+
+# ** 4. Of ending balances, it is the median of those.
+<
+2025-01-10 groceries
+    expenses:food              $400
+    assets:bank
+
+2025-02-10 groceries
+    expenses:food              $399
+    assets:bank
+
+2025-03-10 groceries and farm share
+    expenses:food              $800
+    expenses:fun                10 EUR
+    assets:bank               $-800
+    assets:cash
+
+2025-04-10 groceries
+    expenses:food              $401.50
+    expenses:fun                30 EUR
+    assets:bank              $-401.50
+    assets:cash
+
+~ monthly
+    expenses:food              $420
+    assets:bank
+
+$ hledger -f - bal expenses:food -M -H --median -N
+Ending balances (historical) in 2025-01-01..2025-04-30:
+
+               || 2025-01-31  2025-02-28  2025-03-31  2025-04-30    Median 
+===============++==========================================================
+ expenses:food ||    $400.00     $799.00    $1599.00    $2000.50  $1199.00 
+>=0
+
+# ** 5. In the income statement and the other compound reports.
+<
+2025-01-10 groceries
+    expenses:food              $400
+    assets:bank
+
+2025-02-10 groceries
+    expenses:food              $399
+    assets:bank
+
+2025-03-10 groceries and farm share
+    expenses:food              $800
+    expenses:fun                10 EUR
+    assets:bank               $-800
+    assets:cash
+
+2025-04-10 groceries
+    expenses:food              $401.50
+    expenses:fun                30 EUR
+    assets:bank              $-401.50
+    assets:cash
+
+~ monthly
+    expenses:food              $420
+    assets:bank
+
+$ hledger -f - is -M --median
+Monthly Income Statement 2025-01-01..2025-04-30
+
+               ||      Jan       Feb                Mar                Apr            Median 
+===============++============================================================================
+ Revenues      ||                                                                            
+---------------++----------------------------------------------------------------------------
+---------------++----------------------------------------------------------------------------
+               ||        0         0                  0                  0                 0 
+===============++============================================================================
+ Expenses      ||                                                                            
+---------------++----------------------------------------------------------------------------
+ expenses:food ||  $400.00   $399.00            $800.00            $401.50           $400.75 
+ expenses:fun  ||        0         0             10 EUR             30 EUR             5 EUR 
+---------------++----------------------------------------------------------------------------
+               ||  $400.00   $399.00    $800.00, 10 EUR    $401.50, 30 EUR    $400.75, 5 EUR 
+===============++============================================================================
+ Net:          || $-400.00  $-399.00  $-800.00, -10 EUR  $-401.50, -30 EUR  $-400.75, -5 EUR 
+>=0
+
+# ** 6. In a budget report, the medians of the amounts and of the goals.
+<
+2025-01-10 groceries
+    expenses:food              $400
+    assets:bank
+
+2025-02-10 groceries
+    expenses:food              $399
+    assets:bank
+
+2025-03-10 groceries and farm share
+    expenses:food              $800
+    expenses:fun                10 EUR
+    assets:bank               $-800
+    assets:cash
+
+2025-04-10 groceries
+    expenses:food              $401.50
+    expenses:fun                30 EUR
+    assets:bank              $-401.50
+    assets:cash
+
+~ monthly
+    expenses:food              $420
+    assets:bank
+
+$ hledger -f - bal expenses:food -M --budget --median
+Budget performance in 2025-01-01..2025-04-30:
+
+               ||                      Jan                       Feb                        Mar                       Apr                    Median 
+===============++===================================================================================================================================
+ expenses:food || $400.00 [95% of $420.00]  $399.00 [95% of $420.00]  $800.00 [190% of $420.00]  $401.50 [96% of $420.00]  $400.75 [95% of $420.00] 
+---------------++-----------------------------------------------------------------------------------------------------------------------------------
+               || $400.00 [95% of $420.00]  $399.00 [95% of $420.00]  $800.00 [190% of $420.00]  $401.50 [96% of $420.00]  $400.75 [95% of $420.00] 
+>=0
+
+# ** 7. As csv, in the wide and bare layouts.
+<
+2025-01-10 groceries
+    expenses:food              $400
+    assets:bank
+
+2025-02-10 groceries
+    expenses:food              $399
+    assets:bank
+
+2025-03-10 groceries and farm share
+    expenses:food              $800
+    expenses:fun                10 EUR
+    assets:bank               $-800
+    assets:cash
+
+2025-04-10 groceries
+    expenses:food              $401.50
+    expenses:fun                30 EUR
+    assets:bank              $-401.50
+    assets:cash
+
+~ monthly
+    expenses:food              $420
+    assets:bank
+
+$ hledger -f - bal expenses -M --median -O csv
+"account","2025-01","2025-02","2025-03","2025-04","median"
+"expenses:food","$400.00","$399.00","$800.00","$401.50","$400.75"
+"expenses:fun","0","0","10 EUR","30 EUR","5 EUR"
+"Total:","$400.00","$399.00","$800.00, 10 EUR","$401.50, 30 EUR","$400.75, 5 EUR"
+>=0
+
+# ** 8.
+<
+2025-01-10 groceries
+    expenses:food              $400
+    assets:bank
+
+2025-02-10 groceries
+    expenses:food              $399
+    assets:bank
+
+2025-03-10 groceries and farm share
+    expenses:food              $800
+    expenses:fun                10 EUR
+    assets:bank               $-800
+    assets:cash
+
+2025-04-10 groceries
+    expenses:food              $401.50
+    expenses:fun                30 EUR
+    assets:bank              $-401.50
+    assets:cash
+
+~ monthly
+    expenses:food              $420
+    assets:bank
+
+$ hledger -f - bal expenses -M --median --layout=bare -O csv
+"account","commodity","2025-01","2025-02","2025-03","2025-04","median"
+"expenses:food","$","400.00","399.00","800.00","401.50","400.75"
+"expenses:fun","EUR","0","0","10","30","5"
+"Total:","$","400.00","399.00","800.00","401.50","400.75"
+"Total:","EUR","0","0","10","30","5"
+>=0
+
+# ** 9. As csv, in a budget report.
+<
+2025-01-10 groceries
+    expenses:food              $400
+    assets:bank
+
+2025-02-10 groceries
+    expenses:food              $399
+    assets:bank
+
+2025-03-10 groceries and farm share
+    expenses:food              $800
+    expenses:fun                10 EUR
+    assets:bank               $-800
+    assets:cash
+
+2025-04-10 groceries
+    expenses:food              $401.50
+    expenses:fun                30 EUR
+    assets:bank              $-401.50
+    assets:cash
+
+~ monthly
+    expenses:food              $420
+    assets:bank
+
+$ hledger -f - bal expenses:food -M --budget --median -O csv
+"Account","2025-01","budget","2025-02","budget","2025-03","budget","2025-04","budget","Median","budget"
+"expenses:food","$400.00","$420.00","$399.00","$420.00","$800.00","$420.00","$401.50","$420.00","$400.75","$420.00"
+"Total:","$400.00","$420.00","$399.00","$420.00","$800.00","$420.00","$401.50","$420.00","$400.75","$420.00"
+>=0
+
+# ** 10. A report of one period has no such column.
+<
+2025-01-10 groceries
+    expenses:food              $400
+    assets:bank
+
+2025-02-10 groceries
+    expenses:food              $399
+    assets:bank
+
+2025-03-10 groceries and farm share
+    expenses:food              $800
+    expenses:fun                10 EUR
+    assets:bank               $-800
+    assets:cash
+
+2025-04-10 groceries
+    expenses:food              $401.50
+    expenses:fun                30 EUR
+    assets:bank              $-401.50
+    assets:cash
+
+~ monthly
+    expenses:food              $420
+    assets:bank
+
+$ hledger -f - bal expenses --median
+            $2000.50  expenses:food
+              40 EUR  expenses:fun
+--------------------
+            $2000.50
+              40 EUR  
+>=0
