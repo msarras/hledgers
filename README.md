@@ -169,7 +169,7 @@ checks the installation, the terminal and the default journal, contacting
 hledger.org over HTTPS (pure Rust TLS: rustls with a
 RustCrypto provider, TLS 1.3 only). Of hledger's
 2621 functional test cases 2562 pass byte-identically, all of them gated,
-with this repo's 102. Another 44 fail: they test those features (`holdings`
+with this repo's 136. Another 44 fail: they test those features (`holdings`
 in 26 cases, `files` in 10 and `init` in 8; three of the `holdings` cases
 use `change:`, which selects the same lines here, and fail on the period's
 gains they also show). Eight
@@ -212,6 +212,11 @@ on a purchase sold at a profit
 embedded manual's "Using roi with lots" still describes that. The gain
 posting holds the whole transaction's gain, so a transaction that also
 disposes of lots outside the investment has their gain counted too.
+
+Additions, each taking up an open hledger issue: `roi --bracket` and
+`roi --multiples`, `check` reporting every problem it finds, `aregister`
+with a report interval, and `--median` in the balance reports (see Additions
+to reports and checks). The embedded manuals do not describe them.
 
 ## Download
 
@@ -745,6 +750,79 @@ fetches them, in pence; only the currencies of hledger's table of symbols
 and codes are recognised as currencies, so no FX pair is tried for others
 (such as AED); and `get` takes no `--today`, as in hledger (`import --get`
 does). `tests/rules/get-prices.test` has more examples.
+
+## Additions to reports and checks
+
+These are not in hledger. `check`, and `aregister` with a report interval,
+differ from hledger's as described; the others are options, without which
+the output is hledger's.
+
+`roi --bracket=LO,HI` looks for the IRR between LO and HI percent a year,
+instead of between -100 and 999900
+([hledger #1331](https://github.com/hledgerorg/hledger/issues/1331)). A
+large gain over a few days is an annual rate beyond that, which shows as
+`error`; `--bracket=-100,10000000` finds it. An IRR outside the range given
+is an error that names the range.
+
+`roi --multiples` adds columns
+([hledger #2750](https://github.com/hledgerorg/hledger/issues/2750)):
+
+- `IRR/period`, the IRR compounded over the period's length, as
+  `TWR/period` is to `TWR/year`; the annual IRR is headed `IRR/year` beside
+  it.
+- `Contributed` and `Distributed`, what was put in and what was taken out,
+  which `Cashflow` nets. A transaction's flows on one day count as one or
+  the other, by their sum.
+- `DPI`, `RVPI` and `TVPI`: what was taken out, the value at the end, and
+  both together, each divided by what was put in, shown as `0.30x`. They
+  describe an investment since its inception, so a row has them only if the
+  investment is worth nothing at its start and something was put in; the row
+  of a later period leaves them blank, and the `Total` row has them when the
+  report starts before the investment does.
+
+`check` reports every problem the checks it names find, each as an error of
+its own, where hledger stops at the first
+([hledger #2203](https://github.com/hledgerorg/hledger/issues/2203)):
+`accounts`, `commodities`, `payees` and `tags` report each undeclared name
+where it first appears, `recentassertions` each account, `uniqueleafnames`
+each leaf name, and every assert rule given as an argument that fails is
+reported. The checks made as the journal is read (the basic ones,
+`balanced`, `ordereddates`) and `--strict` still stop at the first problem.
+With one problem the output is hledger's.
+
+`aregister` with a report interval (`-M`, `-Q`, `-p 'weekly'`...) shows a
+line per report period that has transactions, as `register` shows summary
+postings, where hledger ignores the interval
+([hledger #1937](https://github.com/hledgerorg/hledger/issues/1937)):
+
+    $ hledgers areg checking -M
+    Transactions in assets:bank:checking and subaccounts:
+    2024-12   eq:opening                                         $1000         $1000
+    2025-01   in:salary, ex:food, ex:rent                        $1150         $2150
+    2025-02   ex:food, as:ba:savings                             $-170         $1980
+
+A line has the period, the other accounts of its transactions, the period's
+change and the balance at its end. `--empty` also shows the periods with no
+transactions; `--average` is the running average of the periods' changes;
+`change:` and `balance:` terms test a period's change and the balance at its
+end. As csv, html or json a line has the date its period starts on (the
+period, with `--period-titles=dates`) and no transaction number, code or
+description; a chart has a point per period.
+
+`--median` adds a row median column to the multi-period reports of
+`balance`, `balancesheet`, `balancesheetequity`, `cashflow` and
+`incomestatement`, after the total and the average
+([hledger #1956](https://github.com/hledgerorg/hledger/issues/1956)). A
+row's median is the middle one of its periods' amounts in order, or of an
+even number, the mean of the two middle ones, each commodity apart, a period
+without it counting as zero: one large amount moves it less than the
+average. It is the median of what the row shows (ending balances with `-H`,
+percentages with `-%`), and in a budget report, the medians of the amounts
+and of the goals. It shows as text, csv, tsv, html and fods; json and charts
+do not have it, and `-S` does not sort by it.
+
+`tests/rules/roi-options.test`, `check-all.test`, `aregister-interval.test`
+and `median.test` have examples of each.
 
 ## Licence
 
