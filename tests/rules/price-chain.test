@@ -1,0 +1,157 @@
+# * Valuation by the freshest chain of prices, where hledgers differs from hledger
+
+# ** 1. A conversion takes the freshest chain of the prices in effect: the one
+# whose oldest price is the newest. btc has a $ price of 2024-12-31 only, then
+# usd prices, and usd has $ prices throughout. On 2026-03-31 the chain btc ->
+# usd -> $, both prices of that day, gives 90000.00 * 1.40 = $126000.00 per
+# btc, so the 1.3 btc are $163800.00. hledger takes the shortest chain whatever
+# its age, the direct price of 2024-12-31: 1.3 * $134000.00 = $174200.00
+# (hledger issue 1558).
+<
+P 2014-01-01 usd $1.06
+P 2024-12-31 btc $134000.00
+P 2025-01-01 btc 94000.00 usd
+P 2025-12-25 btc 88000.00 usd
+P 2025-12-29 usd $1.37
+P 2026-01-30 usd $1.38
+P 2026-01-31 btc 80000.00 usd
+P 2026-02-27 usd $1.39
+P 2026-02-28 btc 85000.00 usd
+P 2026-03-31 btc 90000.00 usd
+P 2026-03-31 usd $1.40
+
+2026-01-01 opening
+    assets:btc        1.00000000 btc
+    equity:opening
+
+2026-02-10 buy
+    assets:btc        0.10000000 btc
+    equity:opening
+
+2026-03-05 buy
+    assets:btc        0.20000000 btc
+    equity:opening
+
+$ hledger -f - bal assets -e 2026-04 -X '$'
+          $163800.00  assets:btc
+--------------------
+          $163800.00  
+>= 0
+
+# ** 2. With -M each month is valued at its end by that day's freshest chain:
+# January's 1 btc at 80000.00 usd (of 01-31) * $1.38 (of 01-30) = $110400.00,
+# February's 0.1 btc at 85000.00 * $1.39 = $11815.00, March's 0.2 btc at
+# 90000.00 * $1.40 = $25200.00. hledger values every month at the 2024 price:
+# $134000.00, $13400.00 and $26800.00.
+<
+P 2014-01-01 usd $1.06
+P 2024-12-31 btc $134000.00
+P 2025-01-01 btc 94000.00 usd
+P 2025-12-25 btc 88000.00 usd
+P 2025-12-29 usd $1.37
+P 2026-01-30 usd $1.38
+P 2026-01-31 btc 80000.00 usd
+P 2026-02-27 usd $1.39
+P 2026-02-28 btc 85000.00 usd
+P 2026-03-31 btc 90000.00 usd
+P 2026-03-31 usd $1.40
+
+2026-01-01 opening
+    assets:btc        1.00000000 btc
+    equity:opening
+
+2026-02-10 buy
+    assets:btc        0.10000000 btc
+    equity:opening
+
+2026-03-05 buy
+    assets:btc        0.20000000 btc
+    equity:opening
+
+$ hledger -f - bal assets -e 2026-04 -X '$' -M
+Balance changes in 2026Q1, valued at period ends:
+
+            ||        Jan        Feb        Mar 
+============++==================================
+ assets:btc || $110400.00  $11815.00  $25200.00 
+------------++----------------------------------
+            || $110400.00  $11815.00  $25200.00 
+>= 0
+
+# ** 3. -V values btc in the commodity of its latest price, usd, as hledger
+# does, and that direct price is the freshest chain: 1.3 * 90000.00 usd =
+# 117000.00 usd, hledger's result too.
+<
+P 2014-01-01 usd $1.06
+P 2024-12-31 btc $134000.00
+P 2025-01-01 btc 94000.00 usd
+P 2025-12-25 btc 88000.00 usd
+P 2025-12-29 usd $1.37
+P 2026-01-30 usd $1.38
+P 2026-01-31 btc 80000.00 usd
+P 2026-02-27 usd $1.39
+P 2026-02-28 btc 85000.00 usd
+P 2026-03-31 btc 90000.00 usd
+P 2026-03-31 usd $1.40
+
+2026-01-01 opening
+    assets:btc        1.00000000 btc
+    equity:opening
+
+2026-02-10 buy
+    assets:btc        0.10000000 btc
+    equity:opening
+
+2026-03-05 buy
+    assets:btc        0.20000000 btc
+    equity:opening
+
+$ hledger -f - bal assets -e 2026-04 -V
+       117000.00 usd  assets:btc
+--------------------
+       117000.00 usd  
+>= 0
+
+# ** 4. hledger issue 1558's journal. On 2021-05-10 the A and B prices in the
+# commodity with no symbol, of 2021-05-08, are newer than the A price in B of
+# 2021-05-06, so the chain A -> "" -> B, the second price the reverse of B's,
+# is the freshest, though not one of forward prices only: 20 * 1/10 = 2 B per
+# A, and the 5 A are 10B. hledger takes the older direct price, giving 5B.
+<
+P 2021-05-06 A 1B
+P 2021-05-06 B 10
+
+2021-05-06 * buy
+ assets:A  5 A @ 10
+ assets
+
+P 2021-05-08 A 20
+P 2021-05-08 B 10
+
+2021-05-10 *
+ assets:A  0 = 5 A
+
+$ hledger -f - bal assets:A -X B --infer-market-prices
+                 10B  assets:A
+--------------------
+                 10B  
+>= 0
+
+# ** 5. A chain whose oldest price is as old as a more direct price is no
+# fresher, so the direct price is taken, as in hledger: the chain's btc price
+# in usd is of 2026-03-01, the same day as the btc price in $, though its usd
+# price is of 2026-03-31. 1.3 * $134000.00 = $174200.00.
+<
+P 2026-03-01 btc $134000.00
+P 2026-03-01 btc 90000.00 usd
+P 2026-03-31 usd $1.40
+
+2026-01-01 opening
+    assets:btc        1.30000000 btc
+    equity:opening
+
+$ hledger -f - bal assets -e 2026-04 -X '$'
+          $174200.00  assets:btc
+--------------------
+          $174200.00  
+>= 0

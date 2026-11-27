@@ -233,6 +233,7 @@ rules/lazy-errors.test
 rules/let-split.test
 rules/median.test
 rules/pair.test
+rules/price-chain.test
 rules/roi-lots.test
 rules/roi-options.test
 run.test
