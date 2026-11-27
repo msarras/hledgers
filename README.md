@@ -169,7 +169,7 @@ checks the installation, the terminal and the default journal, contacting
 hledger.org over HTTPS (pure Rust TLS: rustls with a
 RustCrypto provider, TLS 1.3 only). Of hledger's
 2621 functional test cases 2562 pass byte-identically, all of them gated,
-with this repo's 136. Another 44 fail: they test those features (`holdings`
+with this repo's 141. Another 44 fail: they test those features (`holdings`
 in 26 cases, `files` in 10 and `init` in 8; three of the `holdings` cases
 use `change:`, which selects the same lines here, and fail on the period's
 gains they also show). Eight
@@ -200,7 +200,7 @@ and its issue is still open: `import` with an `archive` rule never writes
 over a file in the archive. Data archived under the same rules file name
 and date as an earlier file is saved as `RULES.DATE.2.EXT`, then `.3` and so
 on, where hledger replaces the earlier file
-([hledger #2515](https://github.com/hledgerorg/hledger/issues/2515)). And
+([hledger #2515](https://github.com/hledgerorg/hledger/issues/2515)).
 `roi` counts the realised gain of a transaction that disposes of the
 investment's lots as its profit whether or not `--pnl` matches the gain
 posting, so that a sale takes out its proceeds, as it does without lot
@@ -211,7 +211,17 @@ on a purchase sold at a profit
 ([hledger #2832](https://github.com/hledgerorg/hledger/issues/2832)); the
 embedded manual's "Using roi with lots" still describes that. The gain
 posting holds the whole transaction's gain, so a transaction that also
-disposes of lots outside the investment has their gain counted too.
+disposes of lots outside the investment has their gain counted too. And
+valuation (`-V`, `-X`, `--value`) converts by the freshest chain of market
+prices, the one whose oldest price is the newest, and among equally fresh
+chains chooses as hledger does: one of forward prices only if there is
+one, then the shortest. hledger takes the shortest chain whatever the age
+of its prices, so that a commodity priced in `$` until 2024 and in usd
+since, with usd priced in `$`, is valued in `$` at its 2024 price in every
+later period
+([hledger #1558](https://github.com/hledgerorg/hledger/issues/1558)); the
+embedded manual's "Finding market price" still describes that. An older
+chain is used when there is no fresher one, and alias rates have no age.
 
 Additions, each taking up an open hledger issue: `roi --bracket` and
 `roi --multiples`, `check` reporting every problem it finds, `aregister`
