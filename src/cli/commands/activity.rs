@@ -99,6 +99,8 @@ pub fn activity(opts: &CliOpts, j: &Journal) -> Result<String, String> {
     };
     let mut raw = opts.raw.clone();
     raw.0.push(("chart".to_string(), "auto".to_string()));
+    // as hledger draws it, without the axis --chart adds
+    raw.0.push(("no-axis".to_string(), String::new()));
     let opts = CliOpts {
         raw,
         spec: ReportSpec::new(opts.spec.today, ropts)?,

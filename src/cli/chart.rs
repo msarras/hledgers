@@ -223,10 +223,13 @@ fn chart_as_text_for_opts(opts: &CliOpts, chart: &Chart) -> String {
     let width = (opts.width.as_deref())
         .and_then(|w| w.parse().ok())
         .unwrap_or(opts.available_width);
-    styled_lines_as_text(
-        mode,
-        &chart_as_styled_lines(TextChartOpts { width, unicode }, chart),
-    )
+    let text_opts = TextChartOpts {
+        width,
+        unicode,
+        // (activity sets this)
+        axis: !opts.raw.bool("no-axis"),
+    };
+    styled_lines_as_text(mode, &chart_as_styled_lines(text_opts, chart))
 }
 
 /// Some html in a collapsed section with this label, its report title

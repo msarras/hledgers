@@ -10,7 +10,7 @@ accounts.test
 activity.test
 add.test
 amount-rendering.test
-aregister-charts.test
+aregister-charts.test:1,3
 aregister.test
 balance/1148.test
 balance/219.test
@@ -25,7 +25,7 @@ balance/base-url.test
 balance/bcexample.test
 balance/budget-sorting.test
 balance/budget.test
-balance/chart.test
+balance/chart.test:1-8,15-19,24-36,38-39
 balance/date2.test
 balance/depth.test
 balance/drop.test
@@ -66,7 +66,7 @@ close.test
 codes.test
 commodities.test
 commodity-aliases.test
-compound-charts.test
+compound-charts.test:1,5-9,12-15,18-19
 csv-encoding.test
 csv.test
 descriptions.test
@@ -118,7 +118,7 @@ errors/uniqueleafnames.test
 forecast.test
 get.test
 help.test
-holdings-charts.test:3-6
+holdings-charts.test:4-6
 holdings.test:1-29,31,33,35-43,45-51,53-57,61-67,70-73,86-88
 i18n.test
 i18n/unicode-account-matching.test
@@ -207,7 +207,7 @@ query-expr.test
 query-find.test
 query-tag.test
 query-type.test
-register-charts.test
+register-charts.test:1-3,5
 register/average.test
 register/colour.test
 register/csv.test
@@ -224,6 +224,7 @@ rewrite.test
 roi.test:1-42,44-49
 rules/archive.test
 rules/aregister-interval.test
+rules/chart-axis.test
 rules/check-all.test
 rules/dotted-symbols.test
 rules/error-sweep.test

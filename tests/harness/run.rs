@@ -54,6 +54,10 @@ enum Outcome {
 /// can not pass by design.
 const BY_DESIGN: &str = "by-design:";
 
+/// The copies of the corpus's text chart cases, with the axis hledgers adds. A
+/// by-design case whose reason names this file has one.
+const CHART_COPIES: &str = "rules/chart-axis.test";
+
 pub fn main() -> ExitCode {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let corpus = root
@@ -276,6 +280,26 @@ pub fn main() -> ExitCode {
                 ));
             }
         }
+        let cases = |id: &str| {
+            let file = files.iter().find(|f| f.id == id);
+            file.and_then(|f| f.cases.as_deref().ok())
+                .unwrap_or_default()
+        };
+        for id in &seen_by_design {
+            if !listed[id].contains(CHART_COPIES) {
+                continue;
+            }
+            let (file, n) = id.rsplit_once(':').unwrap();
+            let case = &cases(file)[n.parse::<usize>().unwrap() - 1].0;
+            let copied = cases(CHART_COPIES).iter().any(|(copy, _)| {
+                copy.command == case.command && without_axes(&copy.stdout) == case.stdout
+            });
+            if !copied {
+                problems.push(format!(
+                    "{CHART_COPIES} has no copy of {id} that differs only in the axis"
+                ));
+            }
+        }
     }
     print!("{out}");
     if problems.is_empty() {
@@ -288,6 +312,18 @@ pub fn main() -> ExitCode {
         }
         println!();
         ExitCode::FAILURE
+    }
+}
+
+/// What a test expects of stdout, without the rows that are a chart's axis.
+fn without_axes(stdout: &Option<Matcher>) -> Option<Matcher> {
+    match stdout {
+        Some(Matcher::Lines(text)) => Some(Matcher::Lines(
+            text.split_inclusive('\n')
+                .filter(|l| !l.contains(['└', '┴', '┘']))
+                .collect(),
+        )),
+        other => other.clone(),
     }
 }
 

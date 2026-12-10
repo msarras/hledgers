@@ -15,11 +15,13 @@ use crate::write::chart::{
 };
 
 /// Options for drawing a text chart (TextChartOpts): the width to fill,
-/// and whether to use unicode block characters (otherwise ASCII).
+/// whether to use unicode block characters (otherwise ASCII), and whether
+/// to show an axis below the bars (not in hledger).
 #[derive(Clone, Copy, Debug)]
 pub struct TextChartOpts {
     pub width: usize,
     pub unicode: bool,
+    pub axis: bool,
 }
 
 /// How a piece of text is shown (Style).
@@ -165,7 +167,7 @@ fn panel_lines(
     show_heading: bool,
     p: &Panel,
 ) -> Vec<StyledLine> {
-    let TextChartOpts { width, unicode } = opts;
+    let TextChartOpts { width, unicode, .. } = opts;
     let unit = &p.unit;
     let show_value = |q: &Decimal| crate::write::chart::show_value(unit, q);
     let summary_line = (p.summary.iter())
@@ -422,13 +424,14 @@ fn panel_lines(
     };
     let negsumw = side_width(&negname, |r| &r.sides.1);
     let possumw = side_width(&posname, |r| &r.sides.0);
+    // the column the bars start at
+    let start = (if labelw > 0 { labelw + 2 } else { 0 })
+        + (if sublabelw > 0 { sublabelw + 2 } else { 0 })
+        + (if hasvalues { valuew + 2 } else { 0 })
+        + (if notew > 0 { notew + 2 } else { 0 })
+        + (if negsumw > 0 { negsumw + 1 } else { 0 });
     let barw = {
-        let used = (if labelw > 0 { labelw + 2 } else { 0 })
-            + (if sublabelw > 0 { sublabelw + 2 } else { 0 })
-            + (if hasvalues { valuew + 2 } else { 0 })
-            + (if notew > 0 { notew + 2 } else { 0 })
-            + (if negsumw > 0 { negsumw + 1 } else { 0 })
-            + (if possumw > 0 { possumw + 1 } else { 0 });
+        let used = start + (if possumw > 0 { possumw + 1 } else { 0 });
         (width as isize - used as isize).max(10) as usize
     };
     let zero = Decimal::ZERO;
@@ -722,11 +725,133 @@ fn panel_lines(
         out.push(trim_end(header));
     }
     out.extend(rowlines.into_iter().map(trim_end));
+    if opts.axis {
+        out.extend(axis_line(&Axis {
+            start,
+            left: leftw,
+            zero: hasaxis,
+            right: rightw.max(0) as usize,
+            scale,
+            counts: p.counts,
+            decimal_mark: unit.style.decimal_mark.unwrap_or('.'),
+            unicode,
+        }));
+    }
     if !p.summary.is_empty() {
         out.push(Vec::new());
         out.push(vec![plain(&summary_line)]);
     }
     out
+}
+
+/// What the axis below a panel's bars is drawn from: the column the bars
+/// start at, the cells left of zero, whether zero has a cell of its own
+/// (otherwise it is the edge the bars start from), the cells right of it,
+/// the cells per unit of value, and whether the values are counts.
+struct Axis {
+    start: usize,
+    left: usize,
+    zero: bool,
+    right: usize,
+    scale: f64,
+    counts: bool,
+    decimal_mark: char,
+    unicode: bool,
+}
+
+/// The axis below a panel's bars, if they have a scale: a ruler with a tick
+/// mark under the last cell of a bar of each tick's value, and the value in
+/// short form left of it. The ticks are at the multiples of 1, 2 or 5 times
+/// a power of ten, the least that leaves room for their values. This is not
+/// in hledger.
+fn axis_line(axis: &Axis) -> Option<StyledLine> {
+    if axis.scale <= 0.0 {
+        return None;
+    }
+    let (left, right) = (axis.left as i64, axis.right as i64);
+    // the column of zero: its cell, or the one before the bars' first
+    let origin = axis.start as i64 + left - i64::from(!axis.zero);
+    // how many cells the number n x 10^e is from zero
+    let cells = |n: i64, e: i32| n as f64 * 10f64.powi(e) * axis.scale;
+    // the column and value of each multiple of m x 10^e on the ruler, as
+    // the bars are rounded to cells
+    let ticks_at = |(m, e): (i64, i32)| -> Vec<(i64, String)> {
+        let count = |side: i64| ((side as f64 + 0.5) / cells(m, e)) as i64;
+        (-count(left)..=count(right))
+            .map(|k| {
+                let col = origin + round(cells(k * m, e)).clamp(-left, right);
+                (col, short_number(k * m, e, axis.decimal_mark))
+            })
+            .collect()
+    };
+    // whether each value has room after the tick mark before it (or the
+    // start of the line), with some cells to spare
+    let fits = |spare: i64, ticks: &[(i64, String)]| {
+        let mut free = -spare;
+        ticks.iter().all(|(col, value)| {
+            let ok = col - value.len() as i64 - free >= spare;
+            free = col + 1;
+            ok
+        })
+    };
+    // the ticks for each step, from a cell or less to the whole of a side
+    let least = (1.0 / axis.scale).log10().floor() as i32;
+    let most = left.max(right) as f64 + 0.5;
+    let candidates = (least..)
+        .flat_map(|e| [(1, e), (2, e), (5, e)])
+        .filter(|(_, e)| !axis.counts || *e >= 0)
+        .take_while(|(m, e)| cells(*m, *e) <= most)
+        .map(ticks_at);
+    // in a narrow chart, where no values can be apart, the fewest that fit
+    let ticks = (candidates.clone().find(|ts| fits(4, ts)))
+        .or_else(|| candidates.filter(|ts| fits(0, ts)).last())
+        .unwrap_or_else(|| vec![(origin, "0".to_string())]);
+    let [rule, tick, first, last] = if axis.unicode {
+        ['─', '┴', '└', '┘']
+    } else {
+        ['-', '+', '+', '+']
+    };
+    let mut line = vec![' '; axis.start];
+    let end = axis.start + axis.left + usize::from(axis.zero) + axis.right;
+    line.resize(end, rule);
+    for (col, value) in &ticks {
+        let Ok(col) = usize::try_from(*col) else {
+            continue;
+        };
+        line[col] = if col <= axis.start {
+            first
+        } else if col + 1 == end {
+            last
+        } else {
+            tick
+        };
+        if let Some(from) = col.checked_sub(value.len()) {
+            line.splice(from..col, value.chars());
+            // a minus sign right after the ruler would look like part of it
+            if value.starts_with('-') && from > 0 && line[from - 1] == rule {
+                line[from - 1] = ' ';
+            }
+        }
+    }
+    Some(vec![plain(&line.into_iter().collect::<String>())])
+}
+
+/// The number n x 10^e in short form: in thousands (k), millions (M),
+/// billions (G) and so on when it is that large.
+fn short_number(n: i64, e: i32, decimal_mark: char) -> String {
+    // the power of ten of the first digit
+    let magnitude = n
+        .unsigned_abs()
+        .checked_ilog10()
+        .map_or(0, |d| d as i32 + e);
+    let thousands = (magnitude / 3).clamp(0, 6);
+    let suffix = ["", "k", "M", "G", "T", "P", "E"][thousands as usize];
+    // dividing, as tenths and so on are not exact
+    let number = match e - 3 * thousands {
+        p @ 0.. => n as f64 * 10f64.powi(p),
+        p => n as f64 / 10f64.powi(-p),
+    };
+    format!("{number}{suffix}").replace('.', &decimal_mark.to_string())
 }
 
 /// The line with the character at a column (of single-width characters)
@@ -838,10 +963,15 @@ pub(crate) mod tests {
         let opts = TextChartOpts {
             width: 20,
             unicode: true,
+            axis: true,
         };
         assert_eq!(
             texts(chart_as_styled_lines(opts, &chart(vec![1, 2]))),
-            ["a  1  ███████", "b  2  ██████████████"]
+            [
+                "a  1  ███████",
+                "b  2  ██████████████",
+                "    0└─────1┴─────2┘",
+            ]
         );
     }
 
@@ -850,10 +980,93 @@ pub(crate) mod tests {
         let opts = TextChartOpts {
             width: 21,
             unicode: false,
+            axis: true,
         };
         assert_eq!(
             texts(chart_as_styled_lines(opts, &chart(vec![-1, 2]))),
-            ["a  -1  ####|", "b   2      |#########"]
+            [
+                "a  -1  ####|",
+                "b   2      |#########",
+                "       ---0+-------2+"
+            ]
         );
+    }
+
+    #[test]
+    fn short_numbers() {
+        let short = |n, e| short_number(n, e, '.');
+        for (n, e, t) in [
+            (0, 3, "0"),
+            (5, 0, "5"),
+            (80, 1, "800"),
+            (12, 2, "1.2k"),
+            (-12, 2, "-1.2k"),
+            (10, 2, "1k"),
+            (25, 4, "250k"),
+            (1, 6, "1M"),
+            (15, 8, "1.5G"),
+            (1, 20, "100E"),
+            (2, 21, "2000E"),
+            (15, -1, "1.5"),
+            (3, -1, "0.3"),
+            (7, -2, "0.07"),
+            (5, -2, "0.05"),
+            (10, -3, "0.01"),
+            (5, -3, "0.005"),
+            (2, -4, "0.0002"),
+            (1005, 0, "1.005k"),
+        ] {
+            assert_eq!(short(n, e), t);
+        }
+        assert_eq!(short_number(12, 2, ','), "1,2k");
+    }
+
+    #[test]
+    fn axes() {
+        // the axis of bars starting at a column, with cells left and right
+        // of zero, the longer side reaching a value
+        let axis = |start, left: usize, right: usize, max: f64| Axis {
+            start,
+            left,
+            zero: left > 0,
+            right,
+            scale: left.max(right) as f64 / max,
+            counts: false,
+            decimal_mark: '.',
+            unicode: true,
+        };
+        let line = |a: Axis| texts(axis_line(&a).into_iter().collect()).join("");
+        assert_eq!(
+            line(axis(4, 0, 36, 1400.0)),
+            "  0└─────────500┴──────────1k┴──────────"
+        );
+        // negative values, the minus signs clear of the ruler
+        assert_eq!(line(axis(6, 18, 0, 20.0)), "   -20└──── -10┴───────0┘");
+        assert_eq!(
+            line(axis(2, 15, 15, 30.0)),
+            "  ─ -20┴────────0┴───────20┴─────"
+        );
+        let mut a = axis(2, 15, 15, 30.0);
+        a.unicode = false;
+        assert_eq!(line(a), "  - -20+--------0+-------20+-----");
+        // a chart too narrow for values to be apart has few
+        assert_eq!(line(axis(2, 0, 10, 44e6)), "0└─20M┴40M┴─");
+        assert_eq!(line(axis(2, 0, 12, 4.5)), "0└───2┴────4┴─");
+        // and for any but zero
+        assert_eq!(line(axis(2, 0, 2, 0.001)), "0└──");
+        // nothing before the bars
+        assert_eq!(line(axis(0, 0, 12, 2.0)), "────────────");
+        // the ticks of counts are whole numbers
+        let mut a = axis(2, 0, 24, 1.0);
+        a.counts = true;
+        assert_eq!(line(a), "0└──────────────────────1┘");
+        // and reach the end of the ruler when the bars do not, at a cell a unit
+        let mut a = axis(2, 0, 30, 30.0);
+        a.counts = true;
+        assert_eq!(line(a), "0└───────10┴───────20┴───────30┘");
+        // no values
+        let mut a = axis(2, 0, 10, 1.0);
+        a.scale = 0.0;
+        assert!(axis_line(&a).is_none());
     }
 }

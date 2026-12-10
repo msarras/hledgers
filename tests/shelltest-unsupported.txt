@@ -11,6 +11,27 @@ journal/fastpath.test:9  by-design: as journal/fastpath.test:6, with HLEDGER_FAS
 journal/fastpath.test:11  by-design: as journal/fastpath.test:6, with HLEDGER_FASTPATH=check (no fast path to check against the general parser)
 journal/fastpath.test:13  by-design: as journal/fastpath.test:6, with HLEDGER_FASTPATH=check (no fast path to check against the general parser)
 roi.test:43  by-design: hledgers counts a lot disposal's realised gain as the investment's profit without --pnl (README, "Deliberate differences"; hledger issue 2832), so this sale shows $50 of profit where the case expects none; tests/rules/roi-lots.test has the case with hledgers' result
+aregister-charts.test:2  by-design: a text chart has an axis here, by decision (README section "Additions to reports and checks"); tests/rules/chart-axis.test has the case with it
+balance/chart.test:9  by-design: a text chart has an axis here, by decision (README section "Additions to reports and checks"); tests/rules/chart-axis.test has the case with it
+balance/chart.test:10  by-design: a text chart has an axis here, by decision (README section "Additions to reports and checks"); tests/rules/chart-axis.test has the case with it
+balance/chart.test:11  by-design: a text chart has an axis here, by decision (README section "Additions to reports and checks"); tests/rules/chart-axis.test has the case with it
+balance/chart.test:12  by-design: a text chart has an axis here, by decision (README section "Additions to reports and checks"); tests/rules/chart-axis.test has the case with it
+balance/chart.test:13  by-design: a text chart has an axis here, by decision (README section "Additions to reports and checks"); tests/rules/chart-axis.test has the case with it
+balance/chart.test:14  by-design: a text chart has an axis here, by decision (README section "Additions to reports and checks"); tests/rules/chart-axis.test has the case with it
+balance/chart.test:20  by-design: a text chart has an axis here, by decision (README section "Additions to reports and checks"); tests/rules/chart-axis.test has the case with it
+balance/chart.test:21  by-design: a text chart has an axis here, by decision (README section "Additions to reports and checks"); tests/rules/chart-axis.test has the case with it
+balance/chart.test:22  by-design: a text chart has an axis here, by decision (README section "Additions to reports and checks"); tests/rules/chart-axis.test has the case with it
+balance/chart.test:23  by-design: a text chart has an axis here, by decision (README section "Additions to reports and checks"); tests/rules/chart-axis.test has the case with it
+balance/chart.test:37  by-design: a text chart has an axis here, by decision (README section "Additions to reports and checks"); tests/rules/chart-axis.test has the case with it
+compound-charts.test:2  by-design: a text chart has an axis here, by decision (README section "Additions to reports and checks"); tests/rules/chart-axis.test has the case with it
+compound-charts.test:3  by-design: a text chart has an axis here, by decision (README section "Additions to reports and checks"); tests/rules/chart-axis.test has the case with it
+compound-charts.test:4  by-design: a text chart has an axis here, by decision (README section "Additions to reports and checks"); tests/rules/chart-axis.test has the case with it
+compound-charts.test:10  by-design: a text chart has an axis here, by decision (README section "Additions to reports and checks"); tests/rules/chart-axis.test has the case with it
+compound-charts.test:11  by-design: a text chart has an axis here, by decision (README section "Additions to reports and checks"); tests/rules/chart-axis.test has the case with it
+compound-charts.test:16  by-design: a text chart has an axis here, by decision (README section "Additions to reports and checks"); tests/rules/chart-axis.test has the case with it
+compound-charts.test:17  by-design: a text chart has an axis here, by decision (README section "Additions to reports and checks"); tests/rules/chart-axis.test has the case with it
+holdings-charts.test:3  by-design: a text chart has an axis here, by decision (README section "Additions to reports and checks"); tests/rules/chart-axis.test has the case with it
+register-charts.test:4  by-design: a text chart has an axis here, by decision (README section "Additions to reports and checks"); tests/rules/chart-axis.test has the case with it
 init.test:1  diff other than `diff - FILE` (diff -r of the files init wrote)
 init.test:3  test other than `test -e PATH`
 init.test:4  command substitution other than $(pwd) or $(mktemp)

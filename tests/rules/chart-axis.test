@@ -1,0 +1,483 @@
+# * The axis below a text chart (not in hledger)
+
+# The cases of hledger's chart tests that draw text charts, each with the output hledger gives
+# there and the axis added (which the harness checks).
+
+<
+2024-01-01
+    a    1
+    b    2
+    c    3
+    d    4
+    e    5
+    f    6
+    g    7
+    h    8
+    i    9
+    j   10
+    k  -55
+
+2024-01-02
+    x    5 EUR
+    y   -5 EUR
+
+2024-02-02
+    x    3 EUR
+    y   -3 EUR
+
+# ** 1. (balance/chart.test:9) A text chart has a panel per commodity, with a heading for those with a commodity symbol.
+$ hledger -f - bal x a --chart -w 30
+a  1  ████████████████████████
+    0└────────0.5┴──────────1┘
+
+EUR
+x  8 EUR  ████████████████████
+        0└──────────5┴────────
+
+<
+2024-01-01
+    expenses:food            10
+    assets:cash
+
+2024-01-15
+    expenses:food:dining      5
+    assets:cash
+
+2024-02-01
+    expenses:rent           100
+    assets:cash
+
+# ** 2. (balance/chart.test:10) A single series is drawn with eighth-block characters, with its values before the bars.
+$ hledger -f - bal -M expenses:rent --chart -w 40
+Balance changes in 2024-01-01..2024-02-29:
+
+Jan    0
+Feb  100  ██████████████████████████████
+        0└────────────50┴───────────100┘
+
+# ** 3. (balance/chart.test:11) Several series are stacked, with a legend, and the net total as the value.
+$ hledger -f - bal -M expenses --chart -w 50
+Balance changes in 2024-01-01..2024-02-29:
+
+▓ expenses:food  ▒ expenses:food:dining
+█ expenses:rent
+
+Jan   15  ▓▓▓▓▒▒
+Feb  100  ████████████████████████████████████████
+        0└─────20┴─────40┴─────60┴─────80┴────100┘
+
+# ** 4. (balance/chart.test:12) Negative values grow left from an axis.
+$ hledger -f - bal -M --chart -w 50
+Balance changes in 2024-01-01..2024-02-29:
+
+▓ assets:cash  ▒ expenses:food
+░ expenses:food:dining  █ expenses:rent  ┃ Total
+
+Jan  0                   ▓▓▓┃▒▒░
+Feb  0  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓┃████████████████████
+    -100└───── -50┴────────0┴───────50┴──────100┴─
+
+# ** 5. (balance/chart.test:13) A single-period chart has a bar per account, indented in tree mode.
+$ hledger -f - bal --tree --chart -w 40
+assets:cash  -115  ██████████│
+expenses      115            │██████████
+  food         15            │█▎
+    dining      5            │▍
+  rent        100            │████████▊
+                -100┴───────0┴─────100┴─
+
+# ** 6. (balance/chart.test:14) With -N there is no total, and several series, so no value column.
+$ hledger -f - bal -M expenses -N --chart -w 50
+Balance changes in 2024-01-01..2024-02-29:
+
+▓ expenses:food  ▒ expenses:food:dining
+█ expenses:rent
+
+Jan  ▓▓▓▓▒▒▒
+Feb  █████████████████████████████████████████████
+   0└──────20┴──────40┴──────60┴──────80┴─────100┘
+
+<
+2024-01-01
+    a      1
+    b   1000
+    c
+
+# ** 7. (balance/chart.test:20) A text chart's legend leaves out series too small to see (here, a).
+$ hledger -f - bal -M a b --chart -w 40
+Balance changes in 2024-01:
+
+█ b
+
+Jan  1001  █████████████████████████████
+         0└──────────500┴────────────1k┘
+
+<
+2024-01-01
+    expenses:food     10
+    expenses:rent    100
+    assets:cash
+
+2024-02-01
+    expenses:food     20
+    assets:cash
+
+2024-02-02
+    assets:euro       30 EUR
+    equity
+
+# ** 8. (balance/chart.test:21) --chart=SCALE draws the chart at a fixed scale, where SCALE fills the chart, so that charts can be compared.
+# Bars that don't fit are clipped, with a mark at the edge.
+$ hledger -f - bal -M expenses --chart=50 -w 40
+Balance changes in 2024-01-01..2024-02-29:
+
+▓ expenses:food  █ expenses:rent
+
+Jan  110  ▓▓▓▓▓▓███████████████████████▸
+Feb   20  ▓▓▓▓▓▓▓▓▓▓▓▓
+        0└─────────20┴─────────40┴──────
+
+# ** 9. (balance/chart.test:22) KIND and SCALE can be given together, KIND first.
+$ hledger -f - bal -M expenses --chart=auto,200 -w 40
+Balance changes in 2024-01-01..2024-02-29:
+
+▓ expenses:food  █ expenses:rent
+
+Jan  110  ▓▓██████████████
+Feb   20  ▓▓▓
+        0└───────────100┴───────────200┘
+
+# ** 10. (balance/chart.test:23) A SCALE with a commodity symbol applies to that commodity's chart; one without, to the others.
+$ hledger -f - bal cash euro --chart='100, 10 EUR' -w 30
+assets:c..  -130  ◂██████████│
+              -100└─────────0┘
+
+EUR
+assets:e..  30 EUR  █████████▸
+                  0└───────10┘
+
+<
+2024-01-01
+  a   5.000,00 EUR
+  b
+
+# ** 11. (balance/chart.test:37) SCALE amounts are read with their commodity's decimal mark, so here 10.000 EUR is ten thousand.
+$ hledger -f - bal a --chart='10.000 EUR' -w 30
+a  5.000,00 EUR  ██████▌
+               0└─────────10k┘
+
+<
+2024-01-01
+    assets:bank       100
+    revenues:salary
+
+2024-01-05
+    expenses:food      30
+    assets:bank
+
+2024-02-01
+    assets:bank       100
+    revenues:salary
+
+2024-02-10
+    expenses:rent      80
+    liabilities:card
+
+# ** 12. (compound-charts.test:2) With --chart=diverging, all accounts are stacked in one bar, as their contribution to the net total
+# (so expenses are below zero). In a text chart, each period is a row showing the net total, the totals of the sections
+# on each side at the ends of the bar (as in the report's table, and headed by the sections' names), and a mark at the net total.
+$ hledger -f - is -M --chart=diverging -w 50
+Monthly Income Statement 2024-01-01..2024-02-29
+
+▓ revenues:salary  ▒ expenses:food
+█ expenses:rent  ┃ Net
+
+     Net  Expenses                         Revenues
+Jan  70        30       ▒▒▒▒│▓▓▓▓▓▓▓▓┃▓▓▓ 100
+Feb  20        80 ██████████│▓┃▓▓▓▓▓▓▓▓▓▓ 100
+                  ─────────0┴────────100┘
+
+# ** 13. (compound-charts.test:3) A single-period report is charted the same way, with one period.
+$ hledger -f - is --chart=diverging -w 50
+Income Statement 2024-01-01..2024-02-10
+
+▓ revenues:salary  ▒ expenses:food
+█ expenses:rent  ┃ Net
+
+Net  Expenses                              Revenues
+90       110 ███████▒▒▒│▓▓▓▓▓▓▓┃▓▓▓▓▓▓▓▓▓ 200
+          -100┴───────0┴─────100┴────200┘
+
+# ** 14. (compound-charts.test:4) With -1, each section has a single bar.
+$ hledger -f - is -M -1 --chart=diverging -w 50
+Monthly Income Statement 2024-01-01..2024-02-29
+
+█ revenues  ▓ expenses  ┃ Net
+
+     Net  Expenses                         Revenues
+Jan  70        30       ▓▓▓▓│████████┃███ 100
+Feb  20        80 ▓▓▓▓▓▓▓▓▓▓│█┃██████████ 100
+                  ─────────0┴────────100┘
+
+<
+2024-03-01
+    assets:bank        1000
+    revenues:salary
+
+2024-03-05
+    expenses:food       300
+    assets:bank
+
+2024-04-01
+    assets:bank        1000
+    revenues:salary
+
+2024-04-05
+    expenses:food       300
+    assets:bank
+
+2024-04-15
+    assets:bank        2000
+    expenses:taxes
+
+# ** 15. (compound-charts.test:10) In the diverging layout, a refund (a negative expense) increases the net total, so it is drawn above zero.
+# As a contra amount (with the opposite sign to the rest of its section), it is drawn next to the axis, hatched;
+# it still counts in its section's total.
+$ hledger -f - is -M --chart=diverging -w 60
+Monthly Income Statement 2024-03-01..2024-04-30
+
+▓ revenues:salary  ▒ expenses:food  █ expenses:taxes  ┃ Net
+╱ contra
+
+      Net  Expenses                                 Revenues
+Mar   700       300 ▒▒▒│▓▓▓▓▓┃▓▓▓                   1000
+Apr  2700     -1700 ▒▒▒│╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱▓▓▓▓▓▓┃▓▓ 1000
+                    ──0┴──────1k┴──────2k┴──────3k┘
+
+# ** 16. (compound-charts.test:11) In the grouped layout (the default for changes, or --chart=grouped), each section has its own bar
+# (in text, a row per period per section, showing its total), and the net is marked on a row of its own.
+# Sections are shown with their usual sign as positive, like the tables, so their sizes can be compared; contra amounts are then negative.
+$ hledger -f - is -M --chart -w 60
+Monthly Income Statement 2024-03-01..2024-04-30
+
+█ revenues:salary  ▓ expenses:food  █ expenses:taxes  ┃ Net
+╱ contra
+
+Mar  Revenues   1000                  │███████▉
+     Expenses    300                  │▓▓
+     Net         700                  │     ┃
+Apr  Revenues   1000                  │███████▉
+     Expenses  -1700  ╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱│▓▓
+     Net        2700                  │                    ┃
+                   -2k└─── -1k┴──────0┴─────1k┴─────2k┴─────
+
+# ** 17. (compound-charts.test:16) A grouped chart with only one section left (here, revenues are excluded) still has its section and net rows.
+$ hledger -f - is -M 'not:amt:<0' --chart -w 60
+Monthly Income Statement 2024-03-01..2024-04-30
+
+Mar  Expenses   300                     │███████████████████
+     Net       -300  ┃                  │
+Apr  Expenses   300                     │███████████████████
+     Net       -300  ┃                  │
+                     ─ -200┴───────────0┴─────────200┴──────
+
+<
+2024-01-01
+    assets:bank        100
+    revenues:salary
+
+2024-02-01
+    expenses:rent       80
+    assets:bank
+
+# ** 18. (compound-charts.test:17) Cash flows have no usual sign, so cf doesn't show outflows as contra amounts.
+$ hledger -f - cf -M --chart -w 40
+Monthly Cashflow Statement 2024-01-01..2024-02-29
+
+Jan  100               │████████████████
+Feb  -80  █████████████│
+          ─ -50┴──────0┴─────50┴────100┘
+
+<
+commodity AAPL ; lots:
+commodity XYZ ; lots:
+commodity NEW ; lots:
+commodity SAP ; lots:
+account revenues:gains ; type: G
+commodity 1,000.00 USD
+commodity 1.000,00 EUR
+
+account assets:broker   ; type: A
+account assets:eu       ; type: A
+
+2024-01-10 buy
+  assets:broker    10 AAPL @ 150 USD
+  assets:cash
+
+2024-02-10 buy
+  assets:broker    20 XYZ @ 50 USD
+  assets:cash
+
+2024-03-10 buy
+  assets:broker    5 NEW @ 20 USD
+  assets:cash
+
+2024-03-15 buy
+  assets:eu        30 SAP @ 100 EUR
+  assets:cash
+
+2024-06-01 sell some
+  assets:broker    -5 XYZ @ 60 USD
+  assets:cash   300 USD
+  revenues:gains
+
+P 2024-12-31 AAPL 250 USD
+P 2024-12-31 XYZ 30 USD
+P 2024-12-31 SAP 120 EUR
+
+# ** 19. (holdings-charts.test:3) A chart of only holdings without a market price (eg with -X and no exchange rate) still has a legend, explaining their colour.
+$ hledger -f- holdings -e 2025-01-01 -X EUR --chart -w 60 broker
+Holdings on 2024-12-31
+
+█ No market price
+
+assets:broker AAPL  ████████████████████████████████████████
+assets:broker NEW   ██▋
+assets:broker XYZ   ████████████████████
+                  0└─────────500┴───────────1k┴────────1.5k┘
+
+<
+2024-01-01
+    assets:bank       100
+    revenues:salary
+
+2024-01-05
+    expenses:food      30
+    assets:bank
+
+2024-02-01
+    assets:bank       100
+    revenues:salary
+
+2024-02-10
+    expenses:rent      80
+    liabilities:card
+
+# ** 20. (register-charts.test:4) A text chart has a row per posting, with the accounts' running totals stacked, and the overall running total as the value.
+$ hledger -f - reg expenses --chart -w 40
+▓ expenses:food  █ expenses:rent
+
+2024-01-05   30  ▓▓▓▓▓▓
+2024-02-10  110  ▓▓▓▓▓▓█████████████████
+               0└───────50┴───────100┴──
+
+<
+2024-01-01
+    assets:bank       100
+    revenues:salary
+
+2024-01-05
+    expenses:food      30
+    assets:bank
+
+2024-02-01
+    assets:bank       100
+    revenues:salary
+
+2024-02-10
+    expenses:rent      80
+    assets:bank
+
+# ** 21. (aregister-charts.test:2) A text chart has a row per transaction.
+$ hledger -f - areg bank --chart -w 40
+Transactions in assets:bank and subaccounts:
+
+2024-01-01  100  █████████████▌
+2024-01-05   70  █████████▌
+2024-02-01  170  ███████████████████████
+2024-02-10   90  ████████████▏
+               0└──────────100┴─────────
+
+# Cases that are not hledger's.
+
+<
+2024-01-01
+    expenses:food            $10
+    assets:cash
+
+2024-01-15
+    assets:cash            $1500
+    revenues:salary
+
+2024-02-01
+    expenses:rent          $1200
+    assets:cash
+
+2024-02-02
+    expenses:food            $20
+    assets:cash
+
+# ** 22. A count chart has values all along its axis, though the bars are short (a cell per count).
+$ hledger -f - bal -M expenses --count --chart -w 40
+Posting counts in 2024-01-01..2024-02-29:
+
+█ expenses:food  ▓ expenses:rent
+
+Jan  1  █
+Feb  2  █▓
+      0└───────10┴───────20┴───────30┴──
+
+# ** 23. In ASCII, a blank keeps a value's minus sign apart from the axis.
+$ LC_ALL=C hledger -f - bal -M assets --chart -w 60
+Balance changes in 2024-01-01..2024-02-29:
+
+Jan   $1490                       |#########################
+Feb  $-1220  #####################|
+              -1k+---------------0+--------------1k+--------
+
+# ** 24. The total and average come after the axis.
+$ hledger -f - is -M --chart -T -A -w 60
+Monthly Income Statement 2024-01-01..2024-02-29
+
+█ revenues:salary  █ expenses:rent  ┃ Net
+
+Jan  Revenues   $1500                  │███████████████████▉
+     Expenses     $10                  │
+     Net        $1490                  │                   ┃
+Feb  Revenues       0                  │
+     Expenses   $1220                  │████████████████
+     Net       $-1220  ┃               │
+                       -1k┴───────────0┴──────────1k┴───────
+
+Total $270, Average $135
+
+# ** 25. activity's chart has no axis, also in run.
+$ hledger -f - run -- activity -M -w 40 -- bal -M expenses --chart -w 40
+Transaction counts in 2024-01-01..2024-02-29:
+
+Jan  2  ██
+Feb  2  ██
+Balance changes in 2024-01-01..2024-02-29:
+
+█ expenses:rent
+
+Jan    $10
+Feb  $1220  ████████████████████████████
+          0└───────500┴─────────1k┴─────
+
+<
+2024-01-01
+  a  1.500,00 EUR
+  b
+
+2024-02-01
+  a  750,00 EUR
+  b
+
+# ** 26. The values have the commodity's decimal mark.
+$ hledger -f - bal -M a --chart -w 60
+Balance changes in 2024-01-01..2024-02-29:
+
+Jan  1.500,00 EUR  █████████████████████████████████████████
+Feb    750,00 EUR  ████████████████████▌
+                 0└──────────500┴──────────1k┴─────────1,5k┘
