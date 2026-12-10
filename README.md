@@ -168,19 +168,21 @@ Coinbase for the pairs a tag names (see Prices fetched by `get`). `setup`
 checks the installation, the terminal and the default journal, contacting
 hledger.org over HTTPS (pure Rust TLS: rustls with a
 RustCrypto provider, TLS 1.3 only). Of hledger's
-2621 functional test cases 2562 pass byte-identically, all of them gated,
-with this repo's 141. Another 44 fail: they test those features (`holdings`
+2621 functional test cases 2541 pass byte-identically, all of them gated,
+with this repo's 167. Another 44 fail: they test those features (`holdings`
 in 26 cases, `files` in 10 and `init` in 8; three of the `holdings` cases
 use `change:`, which selects the same lines here, and fail on the period's
 gains they also show). Eight
 more of the `init` and `assert` cases use shell constructs the harness does
-not run. The other seven are listed as by design and not run:
+not run. The other 28 are listed as by design and not run:
 four (`journal/fastpath.test` 6, 9, 11 and 13) check the statistics line of
 hledger's fast-path journal parser, which hledgers does not have, two
 (`balance/balance.test` 7 and 8) expect a dotted commodity symbol in
 quotes, which hledgers prints without them (see Dotted commodity symbols),
-and one (`roi.test` 43) expects no return on lots sold at a profit (see the
-deliberate differences below).
+one (`roi.test` 43) expects no return on lots sold at a profit (see the
+deliberate differences below), and 21 draw text charts, which have an axis
+here (see Additions to reports and checks); `tests/rules/chart-axis.test`
+has those with it.
 hledgers is several times faster than hledger on journals of every size
 (see Benchmark).
 
@@ -223,10 +225,11 @@ later period
 embedded manual's "Finding market price" still describes that. An older
 chain is used when there is no fresher one, and alias rates have no age.
 
-Additions, each taking up an open hledger issue: `roi --bracket` and
-`roi --multiples`, `check` reporting every problem it finds, `aregister`
-with a report interval, and `--median` in the balance reports (see Additions
-to reports and checks). The embedded manuals do not describe them.
+Additions: `roi --bracket` and `roi --multiples`, `check` reporting every
+problem it finds, `aregister` with a report interval, and `--median` in the
+balance reports, each taking up an open hledger issue; and an axis below the
+bars of text charts (see Additions to reports and checks). The embedded
+manuals do not describe them.
 
 ## Download
 
@@ -269,8 +272,9 @@ a separate process.
 - `tests/shelltest-unsupported.txt` lists the cases the harness does not run,
   with the reason: a command line outside its sh subset, or (reason
   `by-design: ...`) a case that can not pass by design, counted apart. At
-  present it holds the seven by-design cases and eight cases of hledger's
-  `init` and `assert` tests.
+  present it holds the 28 by-design cases and eight cases of hledger's
+  `init` and `assert` tests. The text charts among them have copies in
+  `tests/rules/chart-axis.test`, checked to differ only in the axis.
 - `HLEDGERS_TEST_FILTER=GLOB` runs only matching test files, eg `'cli/*.test'`.
 - `HLEDGERS_TEST_VERBOSE=1` lists every passing case and shows the details of
   every failing case, not just gated ones.
@@ -763,9 +767,9 @@ does). `tests/rules/get-prices.test` has more examples.
 
 ## Additions to reports and checks
 
-These are not in hledger. `check`, and `aregister` with a report interval,
-differ from hledger's as described; the others are options, without which
-the output is hledger's.
+These are not in hledger. `check`, `aregister` with a report interval, and
+text charts differ from hledger's as described; the others are options,
+without which the output is hledger's.
 
 `roi --bracket=LO,HI` looks for the IRR between LO and HI percent a year,
 instead of between -100 and 999900
@@ -831,8 +835,24 @@ percentages with `-%`), and in a budget report, the medians of the amounts
 and of the goals. It shows as text, csv, tsv, html and fods; json and charts
 do not have it, and `-S` does not sort by it.
 
-`tests/rules/roi-options.test`, `check-all.test`, `aregister-interval.test`
-and `median.test` have examples of each.
+`--chart` as text shows an axis as the last row below the bars:
+
+    $ hledgers bal -M expenses --chart -w 60
+    Balance changes in 2024Q1:
+
+    Jan  $1234.50  █████████████████▏
+    Feb  $3250.00  █████████████████████████████████████████████
+    Mar   $800.00  ███████████▏
+                 0└───────────1k┴───────────2k┴───────────3k┴───
+
+A tick mark is under the last cell of a bar of its value, and the value is
+left of it, in thousands (k), millions (M), billions (G) and so on. The
+ticks are at multiples of 1, 2 or 5 times a power of ten, as many as there
+is room for. A chart with a panel per commodity has an axis for each; a
+chart where everything is zero has none, nor does `activity`.
+
+`tests/rules/roi-options.test`, `check-all.test`, `aregister-interval.test`,
+`median.test` and `chart-axis.test` have examples of each.
 
 ## Licence
 
